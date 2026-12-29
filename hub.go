@@ -85,8 +85,13 @@ type question struct {
 	prompts       []prompt
 	// answered holds the replies already applied, so a retry of one changes nothing.
 	answered map[string]bool
+	text     string // the question, for a phone that was restarted meanwhile
+	asked    time.Time
 	// checks is nil unless the person asked to hear how it goes (checkin.go).
 	checks *checkIns
+	// told is that the phone has this ending. Avenkin says so once it has said or shown it (notify.go); an
+	// older one doesn't, and is taken to have what it read.
+	told bool
 }
 
 func (q *question) over() bool { return q.status != "running" && q.status != "awaiting_input" }
@@ -112,11 +117,16 @@ type hub struct {
 	changes  int
 	news     chan struct{}
 	stopping bool
+	// Who has been notified of what, and whether a phone is asking now (notify.go).
+	pushStates map[string]*pushState
+	calls      int
+	lastCall   time.Time
 }
 
 func newHub(now func() time.Time) *hub {
 	return &hub{now: now, sessions: map[string]*session{}, runs: map[string]*question{},
-		boot: newID()[:8], news: make(chan struct{})}
+		pushStates: map[string]*pushState{},
+		boot:       newID()[:8], news: make(chan struct{})}
 }
 
 func newID() string {
@@ -271,7 +281,7 @@ func (h *hub) ask(requestID, text, project, picture string, checkInMinutes int) 
 	if text == "" || len([]rune(text)) > maxPromptRunes {
 		return view{}, errBadQuestion
 	}
-	checks, err := newCheckIns(checkInMinutes, text, h.now())
+	checks, err := newCheckIns(checkInMinutes, h.now())
 	if err != nil {
 		return view{}, err
 	}
@@ -289,7 +299,7 @@ func (h *hub) ask(requestID, text, project, picture string, checkInMinutes int) 
 		return view{}, errBusy
 	}
 	q := &question{id: newID(), requestID: requestID, session: s.name, status: "running",
-		touched: h.now(), answered: map[string]bool{}, checks: checks}
+		text: text, asked: h.now(), touched: h.now(), answered: map[string]bool{}, checks: checks}
 	if !s.send(toSession{Type: "ask", Run: q.id, Text: text, Picture: picture, Minutes: checkInMinutes}) {
 		return view{}, errGone
 	}
@@ -496,9 +506,7 @@ func (h *hub) cancel(run string) error {
 		return errGone
 	}
 	h.end(s, "cancelled", "", "")
-	if q.checks != nil {
-		q.checks.heard = true
-	}
+	h.hadAnswer(q)
 	return nil
 }
 
@@ -531,7 +539,8 @@ type view struct {
 	Change   string         `json:"change,omitempty"`
 }
 
-func (h *hub) look(run string) (view, error) {
+// look is how a question stands. A phone that confirms says itself when it has had the answer.
+func (h *hub) look(run string, confirms bool) (view, error) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	h.tidy()
@@ -539,13 +548,21 @@ func (h *hub) look(run string) (view, error) {
 	if q == nil {
 		return view{}, errNoRun
 	}
-	if q.checks != nil && q.over() && !q.checks.heard {
-		// Kept a while from now, in case this answer is lost on the way.
-		q.checks.heard, q.touched = true, h.now()
+	if q.over() && !confirms {
+		h.hadAnswer(q)
 	}
 	v := q.view()
 	v.Change = h.change()
 	return v, nil
+}
+
+// hadAnswer is a question whose ending the phone has. The caller holds the lock.
+func (h *hub) hadAnswer(q *question) {
+	q.told = true
+	if q.checks != nil && !q.checks.heard {
+		// Kept a while from now, in case this answer is lost on the way.
+		q.checks.heard, q.touched = true, h.now()
+	}
 }
 
 func (q *question) view() view {
@@ -592,7 +609,7 @@ func (h *hub) tidy() {
 	var over []*question
 	for id, q := range h.runs {
 		keep := keepRunFor
-		if q.checks != nil && !q.checks.heard {
+		if !q.told || q.checks != nil && !q.checks.heard {
 			keep = keepUnheardFor
 		}
 		if q.over() && now.Sub(q.touched) > keep {

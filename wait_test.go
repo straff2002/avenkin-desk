@@ -77,7 +77,12 @@ func TestAQuestionNobodyTakesIsNotLeftHanging(t *testing.T) {
 	run := asks(t, s, web, "When do we leave?", "")
 	until(t, func() bool {
 		_, m := phone(t, s, web, "GET", "/v1/runs/"+run, nil, "")
-		return m["status"] == "failed" && strings.Contains(m["result"].(map[string]any)["error"].(string), "stopped waiting")
+		if m["status"] != "failed" {
+			return false
+		}
+		// On a slow computer the conversation can close just as the question reaches it.
+		words := m["result"].(map[string]any)["error"].(string)
+		return strings.Contains(words, "stopped waiting") || strings.Contains(words, "closed before it answered")
 	})
 	until(t, func() bool { return len(h.names()) == 0 })
 }

@@ -9,8 +9,9 @@ import (
 // Check-ins: a question asked with "and check in every 30 minutes". The agent says what it has done as it
 // goes; this program keeps the time and leaves the newest word for the phone when a check-in is due.
 //
-// Nothing runs on a timer. A check-in can only reach the phone when the phone calls, so whether one is due
-// is settled then, and after three hours out of reach there is one waiting, not six.
+// Whether one is due is settled when the phone calls, and every few seconds for a phone that can be told while
+// it is away (notify.go). A newer one takes the place of one it hasn't had, so that after three hours out of
+// reach there is one waiting, not six.
 
 const (
 	minCheckIn = 5 // minutes
@@ -30,7 +31,6 @@ var errBadCheckIn = errors.New("bad_check_in")
 // checkIns is what a question keeps for its check-ins.
 type checkIns struct {
 	every   time.Duration
-	text    string // the question, for a phone that was restarted meanwhile
 	started time.Time
 	due     time.Time
 	// note is what the agent said last; empty once a check-in has passed it on.
@@ -41,7 +41,7 @@ type checkIns struct {
 	heard bool
 }
 
-func newCheckIns(minutes int, text string, now time.Time) (*checkIns, error) {
+func newCheckIns(minutes int, now time.Time) (*checkIns, error) {
 	if minutes == 0 {
 		return nil, nil
 	}
@@ -49,7 +49,7 @@ func newCheckIns(minutes int, text string, now time.Time) (*checkIns, error) {
 		return nil, errBadCheckIn
 	}
 	every := time.Duration(minutes) * time.Minute
-	return &checkIns{every: every, text: text, started: now, due: now.Add(every)}, nil
+	return &checkIns{every: every, started: now, due: now.Add(every)}, nil
 }
 
 // quietLimit is how long the agent may say nothing before the question is given up: longer than usual,
@@ -124,15 +124,18 @@ func (h *hub) dropCheckIns(run string) {
 	h.messages = left
 }
 
-// followed are the questions with check-ins that are open, or ended without the phone reading how. A phone
-// that lost touch, or was restarted, takes them up again from this.
+// followed are the questions with check-ins that are open, and all that ended without the phone having how. A
+// phone that lost touch, or was restarted, takes them up again from this.
 func (h *hub) followed() []map[string]any {
 	list := []map[string]any{}
 	for _, q := range h.runs {
-		if q.checks != nil && !(q.over() && q.checks.heard) {
-			list = append(list, map[string]any{"id": q.id, "session": q.session, "text": q.checks.text,
-				"checkInMinutes": int(q.checks.every.Minutes()),
-				"ageSeconds":     max(0, int(h.now().Sub(q.checks.started).Seconds()))})
+		open, minutes := q.over() && !q.told, 0
+		if q.checks != nil {
+			open, minutes = !(q.over() && q.checks.heard), int(q.checks.every.Minutes())
+		}
+		if open {
+			list = append(list, map[string]any{"id": q.id, "session": q.session, "text": q.text, "checkInMinutes": minutes,
+				"ageSeconds": max(0, int(h.now().Sub(q.asked).Seconds()))})
 		}
 	}
 	return list

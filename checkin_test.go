@@ -124,7 +124,7 @@ func TestAPhoneOutOfReachFindsOneCheckInAndThenTheAnswer(t *testing.T) {
 		t.Fatal(runs)
 	}
 	for range 2 {
-		if v, err := d.hub.look(v.ID); err != nil || v.Result["summary"] != "All fixed." {
+		if v, err := d.hub.look(v.ID, false); err != nil || v.Result["summary"] != "All fixed." {
 			t.Fatal(v, err)
 		}
 	}
@@ -132,7 +132,7 @@ func TestAPhoneOutOfReachFindsOneCheckInAndThenTheAnswer(t *testing.T) {
 		t.Fatal("offered again", runs)
 	}
 	d.now = d.now.Add(keepRunFor + time.Second)
-	if _, err := d.hub.look(v.ID); err != errNoRun {
+	if _, err := d.hub.look(v.ID, false); err != errNoRun {
 		t.Fatal("kept too long")
 	}
 }
@@ -142,7 +142,7 @@ func TestALongTaskIsNotGivenUpOnWhileItWaitsOrTalks(t *testing.T) {
 	v := d.ask(60)
 	d.hub.prompted(d.s, "abcde", approval{Spoken: "Run this command: go test"})
 	d.hears(5*time.Hour, "app, after 5 hours: it is waiting for you to approve something.")
-	if v, _ := d.hub.look(v.ID); v.Status != "awaiting_input" {
+	if v, _ := d.hub.look(v.ID, false); v.Status != "awaiting_input" {
 		t.Fatal(v)
 	}
 	if err := d.hub.decide(v.ID, "abcde", "", true); err != nil {
@@ -150,7 +150,7 @@ func TestALongTaskIsNotGivenUpOnWhileItWaitsOrTalks(t *testing.T) {
 	}
 	d.phoneHasThem()
 	d.now = d.now.Add(3*time.Hour + time.Second)
-	if v, _ := d.hub.look(v.ID); v.Status != "failed" || !strings.Contains(v.Result["error"].(string), "for 3 hours") {
+	if v, _ := d.hub.look(v.ID, false); v.Status != "failed" || !strings.Contains(v.Result["error"].(string), "for 3 hours") {
 		t.Fatal(v)
 	}
 }

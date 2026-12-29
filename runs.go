@@ -18,13 +18,15 @@ func (r *receiver) routes(mux *addresses) {
 	})
 	r.messageRoutes(mux)
 	r.askRoutes(mux)
+	r.pushRoutes(mux)
 	mux.HandleFunc("POST /v1/runs", r.start)
 	mux.HandleFunc("POST /v1/conversations/runs", r.startPast)
 	mux.HandleFunc("GET /v1/runs/{id}", func(w http.ResponseWriter, req *http.Request) {
+		defer r.hub.here()()
 		if !r.held(w, req) {
 			return
 		}
-		v, err := r.hub.look(req.PathValue("id"))
+		v, err := r.hub.look(req.PathValue("id"), req.URL.Query().Get("confirm") == "1")
 		if err != nil {
 			r.refuseRun(w, err)
 			return

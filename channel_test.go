@@ -257,7 +257,7 @@ func TestAPromptIsApprovedByItsOwnIDOnly(t *testing.T) {
 		t.Error(m)
 	}
 	c.asksTo("bcdef", "Bash", `{"command":"rm x"}`)
-	until(t, func() bool { v, _ := h.look(run); return v.Status == "awaiting_input" })
+	until(t, func() bool { v, _ := h.look(run, false); return v.Status == "awaiting_input" })
 	if code, _ := phone(t, s, web, "POST", "/v1/runs/"+run+"/cancel", nil, ""); code != 200 {
 		t.Error(code)
 	}
@@ -348,18 +348,18 @@ func TestQuietQuestionsAndPromptsEnd(t *testing.T) {
 	h.prompted(s, "abcde", approval{Spoken: "x"})
 	h.prompted(s, "abcde", approval{Spoken: "x"})
 	now = now.Add(keepPromptFor + time.Second)
-	if v, _ = h.look(v.ID); v.Status != "running" || v.Question != nil {
+	if v, _ = h.look(v.ID, false); v.Status != "running" || v.Question != nil {
 		t.Error(v)
 	}
 	if h.decide(v.ID, "abcde", "", true) != errSettled {
 		t.Error("an expired prompt was approved")
 	}
 	now = now.Add(quietRunLimit + time.Second)
-	if v, _ = h.look(v.ID); v.Status != "failed" {
+	if v, _ = h.look(v.ID, false); v.Status != "failed" {
 		t.Error(v)
 	}
 	now = now.Add(keepRunFor + time.Second)
-	if _, err = h.look(v.ID); err != errNoRun {
+	if _, err = h.look(v.ID, false); err != errNoRun {
 		t.Error("kept too long")
 	}
 	for _, words := range []string{"", " \u200b", strings.Repeat("a", maxPromptRunes+1)} {
