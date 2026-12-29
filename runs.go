@@ -8,7 +8,7 @@ import (
 	"time"
 )
 
-// The phone's side of a question: the run endpoints of docs/agent-harness-wire-contract.md.
+// The phone's side of a question: the run endpoints of docs/agent-harness-wire-contract.md in straff2002/OpenGlasses.
 
 var requestPattern = regexp.MustCompile(`^[0-9A-Za-z-]{8,64}$`)
 

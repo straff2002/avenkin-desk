@@ -1,4 +1,4 @@
-module github.com/straff2002/OpenGlasses/Tools/avenkin-desk
+module github.com/straff2002/avenkin-desk
 
 go 1.26.0
 

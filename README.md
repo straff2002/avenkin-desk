@@ -3,7 +3,12 @@
 Receives pictures the Avenkin app sends to this computer over your own network, and lets a coding
 agent you already use (Codex, Claude Code, or anything else that runs MCP tools) look at them. It also
 passes questions from the phone to a Claude Code or Codex session you have open, and its answers back.
-macOS, Windows and Linux. Plan [IC](../../docs/plans/IC-desk-coding-agent-bridge.md).
+macOS, Windows and Linux.
+
+The phone app is [Avenkin](https://github.com/straff2002/OpenGlasses). Its plan for this program is
+[Plan IC](https://github.com/straff2002/OpenGlasses/blob/main/docs/plans/IC-desk-coding-agent-bridge.md),
+and the calls between them are in the
+[wire contract](https://github.com/straff2002/OpenGlasses/blob/main/docs/agent-harness-wire-contract.md).
 
 ## Install
 
@@ -28,12 +33,12 @@ GOOS=windows GOARCH=amd64 go build -o avenkin-desk.exe .
 On a Mac with the Developer ID certificate:
 
 ```bash
-NOTARY_PROFILE=avenkin Scripts/package-avenkin-desk.sh 0.6.0
+NOTARY_PROFILE=avenkin ./package.sh 0.6.0
 ```
 
 It makes the Mac disk image (signed, and checked by Apple when `NOTARY_PROFILE` names a profile), the
 Windows zips, the Linux archives and `SHA256SUMS`, and publishes nothing. The website's page links to a
-GitHub release called `desk-v<version>`, so publish that before the page that names it. It stops when this
+GitHub release called `v<version>`, so publish that before the page that names it. It stops when this
 computer's Go isn't the version CI tests with; `ALLOW_OTHER_GO=1` builds anyway.
 
 ## The icon
@@ -201,3 +206,8 @@ the phone last asked.
 - The phone can start an agent in one way: Claude Code, on a past conversation asked for by name. This program
   sends nothing anywhere itself. An agent that looks at a picture passes it to
   its own service.
+
+## Licence and security
+
+Business Source License 1.1, the same terms as Avenkin: see [LICENSE](LICENSE). To report a security
+problem, see [SECURITY.md](SECURITY.md).

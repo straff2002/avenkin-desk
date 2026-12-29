@@ -1,7 +1,4 @@
-name: Avenkin Desk
-
-# The computer half of sending a picture (`Tools/avenkin-desk`, Plan IC). A separate Go program: no
-# other workflow builds or tests it.
+name: Test
 
 on:
   workflow_dispatch:
@@ -9,14 +6,8 @@ on:
   schedule:
     - cron: '17 6 * * 1'
   pull_request:
-    paths:
-      - 'Tools/avenkin-desk/**'
-      - '.github/workflows/avenkin-desk.yml'
   push:
     branches: [main]
-    paths:
-      - 'Tools/avenkin-desk/**'
-      - '.github/workflows/avenkin-desk.yml'
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -35,16 +26,12 @@ jobs:
     timeout-minutes: 10
     env:
       # This program's own toolchain, the newest patch release: it listens on the network, so it
-      # follows Go's security fixes at once. The office transport's pin (Scripts/go-pin.env,
-      # contracts-transport.yml) is a separate one. The digest is the one go.dev publishes.
+      # follows Go's security fixes at once. The digest is the one go.dev publishes.
       GO_VERSION: '1.27.5'
       GO_SHA256: '174b28eaedab04ef98bf14ee72d24122d14f66fcde618c76028b61d9f88fff91'
       # The Go team's checker for known advisories, and its module's checksum from sum.golang.org.
       GOVULNCHECK_VERSION: 'v1.11.0'
       GOVULNCHECK_SUM: 'h1:iRXbH7VKDQgmgSut6EX60AYCaBK9i5DWWe7jpwj7QWw='
-    defaults:
-      run:
-        working-directory: Tools/avenkin-desk
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -103,7 +90,6 @@ jobs:
     defaults:
       run:
         shell: bash
-        working-directory: Tools/avenkin-desk
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 #
-# Package avenkin-desk (Tools/avenkin-desk, Plan IC) for people to install:
+# Package Avenkin Desk for people to install:
 #
 #   Avenkin-Desk-<version>-mac.dmg              an app for Apple silicon and Intel Macs, signed
 #   Avenkin-Desk-<version>-windows-x64.zip      two programs, not signed: "Avenkin Desk.exe" shows the
@@ -13,7 +13,7 @@
 # Run on a Mac with the Developer ID certificate. It publishes nothing.
 #
 # Usage:
-#   Scripts/package-avenkin-desk.sh <version> [output-dir]
+#   ./package.sh <version> [output-dir]
 #
 #   NOTARY_PROFILE=<name>  also sends the disk image to Apple and staples the answer to it. Make the
 #                          profile once with `xcrun notarytool store-credentials <name>`.
@@ -29,8 +29,7 @@ if ! [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
   echo "usage: $0 <version, like 0.1.0> [output-dir]" >&2
   exit 2
 fi
-root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-source_dir="$root/Tools/avenkin-desk"
+root="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 out="${2:-$root/build/avenkin-desk-$version}"
 identity="${SIGN_IDENTITY:-Developer ID Application}"
 if [[ -e "$out" && -n "$(ls -A "$out")" ]]; then
@@ -38,10 +37,10 @@ if [[ -e "$out" && -n "$(ls -A "$out")" ]]; then
   exit 1
 fi
 # The Go that CI tests with, so a release is built by the same one.
-wanted_go="$(sed -n "s/^ *GO_VERSION: *'\([0-9.]*\)'.*/\1/p" "$root/.github/workflows/avenkin-desk.yml")"
-this_go="$(cd "$source_dir" && go version | awk '{ print $3 }')"
+wanted_go="$(sed -n "s/^ *GO_VERSION: *'\([0-9.]*\)'.*/\1/p" "$root/.github/workflows/test.yml")"
+this_go="$(cd "$root" && go version | awk '{ print $3 }')"
 if [[ "$this_go" != "go$wanted_go" && "${ALLOW_OTHER_GO:-}" != 1 ]]; then
-  echo "This needs Go ${wanted_go:-(no version found in avenkin-desk.yml)}, and this computer has ${this_go#go}." >&2
+  echo "This needs Go ${wanted_go:-(no version found in test.yml)}, and this computer has ${this_go#go}." >&2
   echo "Install that one, or set ALLOW_OTHER_GO=1 to build with this one." >&2
   exit 1
 fi
@@ -54,7 +53,7 @@ compile() { # system processor file [linker flags]
   # The Mac's menu bar needs Apple's own frameworks, so only that build uses the C compiler.
   local c=0
   [[ "$1" == darwin ]] && c=1
-  (cd "$source_dir" && GOOS="$1" GOARCH="$2" CGO_ENABLED=$c MACOSX_DEPLOYMENT_TARGET=13.0 \
+  (cd "$root" && GOOS="$1" GOARCH="$2" CGO_ENABLED=$c MACOSX_DEPLOYMENT_TARGET=13.0 \
     CGO_CFLAGS="-O2 -mmacosx-version-min=13.0" CGO_LDFLAGS="-mmacosx-version-min=13.0" \
     go build -trimpath -ldflags "-s -w -X main.programVersion=$version ${4:-}" -o "$3" .)
 }
@@ -65,7 +64,7 @@ go_licence="$(go env GOROOT)/LICENSE"
 [[ -f "$go_licence" ]] || go_licence="$(dirname "$(go env GOROOT)")/LICENSE" # where Homebrew keeps it
 {
   echo "Avenkin Desk $version is made by SKUNKWORKS NZ LIMITED. Its source and licence are at"
-  echo "https://github.com/straff2002/OpenGlasses"
+  echo "https://github.com/straff2002/avenkin-desk"
   echo
   echo "It includes the Go standard library:"
   echo
@@ -74,7 +73,7 @@ go_licence="$(go env GOROOT)/LICENSE"
     echo
     echo "It includes $module:"
     echo
-    cat "$(cd "$source_dir" && go list -m -f '{{.Dir}}' "$module")"/LICENSE*
+    cat "$(cd "$root" && go list -m -f '{{.Dir}}' "$module")"/LICENSE*
   done
 } > "$notices"
 
@@ -108,8 +107,8 @@ cp "$notices" "$app/Contents/Resources/"
 oldest="$(vtool -show-build "$work/arm64" | awk '$1 == "minos" { print $2 }')"
 
 for size in 16 32 128 256 512; do
-  sips -z $size $size "$root/site/press/avenkin-dark-1024.png" --out "$work/mark.iconset/icon_${size}x${size}.png" >/dev/null
-  sips -z $((size * 2)) $((size * 2)) "$root/site/press/avenkin-dark-1024.png" --out "$work/mark.iconset/icon_${size}x${size}@2x.png" >/dev/null
+  sips -z $size $size "$root/mac-icon.png" --out "$work/mark.iconset/icon_${size}x${size}.png" >/dev/null
+  sips -z $((size * 2)) $((size * 2)) "$root/mac-icon.png" --out "$work/mark.iconset/icon_${size}x${size}@2x.png" >/dev/null
 done
 iconutil -c icns "$work/mark.iconset" -o "$app/Contents/Resources/mark.icns"
 
