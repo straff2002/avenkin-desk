@@ -238,8 +238,10 @@ func newReceiver(store *Store) (r *receiver, done func(), err error) {
 	hub := newHub(time.Now)
 	go hub.serveLink(link)
 	past := newPastConversations()
-	return &receiver{store: store, hub: hub, past: past, name: computerName(), firstRun: firstRun, upgraded: upgraded},
-		func() { past.stopAll(); link.Close() }, nil
+	r = &receiver{store: store, hub: hub, past: past, name: computerName(), firstRun: firstRun, upgraded: upgraded}
+	ctx, stop := context.WithCancel(context.Background())
+	go r.notify(ctx, pushTo(pushService))
+	return r, func() { stop(); past.stopAll(); link.Close() }, nil
 }
 
 // readyForCommand is what a command about phones does first.

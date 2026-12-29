@@ -185,9 +185,23 @@ avenkin-desk tell "The build finished"
 
 With no words it reads a pipe, so a script can send its last line. A message is at most 300 characters.
 The phone keeps a request open while Avenkin is open or listening, and it is answered as soon as there is
-something for it. This computer can't call the phone, so nothing arrives before that. The program holds 20 of them for a day, in
+something for it. The rest of the time a notification says so (below). The program holds 20 of them for a day, in
 memory only: past 20 the oldest goes, and closing the program loses them. The command's answer says when
 the phone last asked.
+
+## Notifications
+
+This computer can't call the phone. So when Avenkin isn't open or listening, and an answer, a check-in, a
+message, a question or a request for permission has waited a few seconds, the phone gets a notification.
+
+- The phone leaves an address at Avenkin's push service, `push.avenkin.com`, and gives this computer the
+  address and a key for it. The program calls that address. The call has no words in it, only that something
+  is waiting. The service asks Apple to show the notification.
+- The phone then fetches the words from this computer, over your own network or Tailscale, and puts them in the
+  notification. Where it can't reach this computer, the notification says only that something is waiting.
+- What was in a notification still waits here, and Avenkin says it when it is next opened or listening.
+- One call for each thing. A call that fails is tried again after 15 seconds, then less and less often.
+- Turn it off in Avenkin, under Your computer. The phone then takes its address back.
 
 ## What it does and doesn't do
 
@@ -203,9 +217,10 @@ the phone last asked.
   the phone asked. An agent you let run commands could run `avenkin-desk tell`, like any other program here.
 - Questions and answers are kept in memory only, for an hour, and never printed. The agent keeps its
   own record of the session.
-- The phone can start an agent in one way: Claude Code, on a past conversation asked for by name. This program
-  sends nothing anywhere itself. An agent that looks at a picture passes it to
-  its own service.
+- The phone can start an agent in one way: Claude Code, on a past conversation asked for by name. An agent that
+  looks at a picture passes it to its own service.
+- The only place this program calls by itself is `push.avenkin.com`, for a phone with notifications on. No question,
+  answer, picture or name is in the call.
 
 ## Licence and security
 

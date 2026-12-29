@@ -79,13 +79,17 @@ func (h *hub) waitingNow() (messages, questions, runs []map[string]any, change s
 	return list, h.openAsks(), h.followed(), h.change()
 }
 
-// received forgets the messages the phone has. One it doesn't name is offered again.
+// received forgets the messages the phone has, and notes the answers it has had. One it doesn't name is
+// offered again.
 func (h *hub) received(ids []string) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	has := map[string]bool{}
 	for _, id := range ids {
 		has[id] = true
+		if q := h.runs[id]; q != nil && q.over() {
+			h.hadAnswer(q)
+		}
 	}
 	var left []message
 	for _, m := range h.messages {
@@ -104,6 +108,7 @@ func (h *hub) dropOldMessages() {
 
 func (r *receiver) messageRoutes(mux *addresses) {
 	mux.HandleFunc("GET /v1/messages", func(w http.ResponseWriter, req *http.Request) {
+		defer r.hub.here()()
 		if !r.held(w, req) {
 			return
 		}

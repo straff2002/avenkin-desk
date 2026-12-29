@@ -17,10 +17,11 @@ import (
 )
 
 // The phones that may reach this computer. Each has a key of its own, which it gets once in exchange for the
-// code it scanned; only the key's hash is kept here. A phone is two files in the folder "phones":
+// code it scanned; only the key's hash is kept here. A phone is these files in the folder "phones":
 //
 //	<id>.json   made when it pairs and never written again, so that a phone being removed can't come back
 //	<id>.heard  its owner's name; the file's own time is when the phone was last heard from
+//	<id>.push   where it can be told that something is waiting, if it said (notify.go)
 //
 // The phone calls when it has something to say and to fetch what waits for it; nothing stays open between,
 // so the last call is all there is to know about whether it is here.
@@ -144,7 +145,11 @@ func (s *Store) phones() []pairedPhone {
 	entries, _ := os.ReadDir(s.phoneFile(""))
 	var list []pairedPhone
 	for _, e := range entries {
-		if id, ok := strings.CutSuffix(e.Name(), ".heard"); ok {
+		id, beside := strings.CutSuffix(e.Name(), ".heard")
+		if !beside {
+			id, beside = strings.CutSuffix(e.Name(), ".push")
+		}
+		if beside {
 			// Left by a phone that called as it was being removed.
 			if _, err := os.Stat(s.phoneFile(id + ".json")); errors.Is(err, os.ErrNotExist) {
 				_ = os.Remove(s.phoneFile(e.Name()))
@@ -206,6 +211,7 @@ func (s *Store) removePhoneFiles(id string) error {
 		return err
 	}
 	_ = os.Remove(s.phoneFile(id + ".heard"))
+	_ = os.Remove(s.pushFile(id))
 	return nil
 }
 
