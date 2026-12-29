@@ -202,6 +202,9 @@ func (b *background) arguments(run string) ([]string, error) {
 	}
 	tools := "mcp__" + channelName + "__"
 	return []string{"-p", "--resume", b.about.id, "--output-format", "json",
+		// Only the person's own settings. A folder can bring commands and tool servers that start by themselves,
+		// and Claude Code asks whether to trust a folder only at the screen.
+		"--setting-sources", "user",
 		// Always the one that asks, whatever the person's own settings say: they aren't at the screen.
 		"--permission-mode", "default",
 		"--permission-prompt-tool", tools + "approve",
@@ -289,6 +292,8 @@ func (h *hub) behind(run string) *background {
 	return nil
 }
 
+const tooLongToShow = "it is too long to show the user in full on their phone. Do it in smaller steps"
+
 // serveBehind is one call from the process beside a run: a permission to ask for, or how it is going.
 func (h *hub) serveBehind(c net.Conn, lines lineReader, m fromSession) {
 	b := h.behind(m.Run)
@@ -315,11 +320,17 @@ func (h *hub) serveBehind(c net.Conn, lines lineReader, m fromSession) {
 		_ = lines.next(&ignored)
 		close(hungUp)
 	}()
+	asked := describe(m.Tool, m.Says, m.Input)
+	if asked.Cut {
+		// No window on the computer has the rest of it either, so nobody could know what they approve.
+		say(toSession{Type: "verdict", Problem: tooLongToShow})
+		return
+	}
 	request, w := newID(), make(chan bool, 1)
 	b.mu.Lock()
 	b.verdicts[request] = w
 	b.mu.Unlock()
-	h.prompted(b.s, request, describe(m.Tool, m.Says, m.Input))
+	h.prompted(b.s, request, asked)
 	tick := time.NewTicker(time.Second)
 	defer tick.Stop()
 	for {

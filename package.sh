@@ -44,10 +44,21 @@ if [[ "$this_go" != "go$wanted_go" && "${ALLOW_OTHER_GO:-}" != 1 ]]; then
   echo "Install that one, or set ALLOW_OTHER_GO=1 to build with this one." >&2
   exit 1
 fi
+# Go compiles every .go file it finds in the folder, so only what is committed goes in, from a copy.
+if [[ -n "$(git -C "$root" status --porcelain)" ]]; then
+  echo "These aren't committed. Commit them or move them away first:" >&2
+  git -C "$root" status --short >&2
+  exit 1
+fi
 mkdir -p "$out"
 out="$(cd "$out" && pwd)"
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
+mkdir "$work/source"
+commit="$(git -C "$root" rev-parse HEAD)"
+git -C "$root" archive "$commit" | tar -xf - -C "$work/source"
+root="$work/source"
+echo "Packaging commit $commit"
 
 compile() { # system processor file [linker flags]
   # The Mac's menu bar needs Apple's own frameworks, so only that build uses the C compiler.

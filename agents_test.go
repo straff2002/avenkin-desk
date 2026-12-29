@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 )
 
@@ -35,6 +36,20 @@ func TestAnAgentIsAskedToAddThisProgram(t *testing.T) {
 	a.places = nil
 	if err := a.connect(installed); !errors.Is(err, errNotFound) {
 		t.Error(err)
+	}
+}
+
+func TestOnWindowsNoFolderAnyoneCanMakeIsLookedIn(t *testing.T) {
+	for _, program := range []string{"claude", "codex"} {
+		if places := sharedPlaces("windows", program); len(places) != 0 {
+			t.Error(places)
+		}
+		if places := strings.Join(sharedPlaces("linux", program), " "); strings.Contains(places, "homebrew") || strings.Contains(places, "Applications") {
+			t.Error(places)
+		}
+		if len(sharedPlaces("darwin", program)) < 2 {
+			t.Error("a Mac app isn't given the person's path, so these are how it finds " + program)
+		}
 	}
 }
 

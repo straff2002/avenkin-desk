@@ -59,6 +59,10 @@ func fakeClaude() {
 		if strings.Contains(string(answer), `\"allow\"`) {
 			said = "It was allowed."
 		}
+	case strings.Contains(string(words), "HUGE"):
+		input, _ := json.Marshal(map[string]string{"file_path": "a", "content": strings.Repeat("b", maxDetailRunes)})
+		answer, _ := json.Marshal(beside.approve(nil, "Write", input))
+		said = "It was not allowed. " + string(answer)
 	case strings.Contains(string(words), "NOTE"):
 		beside.note("Half of it is done.")
 	case strings.Contains(string(words), "BREAK"):
@@ -335,6 +339,16 @@ func TestAPastConversationThatFailsSaysWhy(t *testing.T) {
 	}
 }
 
+func TestWhatIsTooLongToShowIsNotOffered(t *testing.T) {
+	d := startPastDesk(t)
+	d.save(time.Hour, "cli", titled("Tea plan"))
+	_, m := d.ask("tea", "HUGE", "")
+	id := m["id"].(string)
+	if m = d.reaches(id, "completed"); !strings.Contains(summary(m), "It was not allowed.") || !strings.Contains(summary(m), "smaller steps") {
+		t.Fatal(m)
+	}
+}
+
 func TestAnOpenSessionOfThatNameIsAskedInstead(t *testing.T) {
 	d := startPastDesk(t)
 	d.save(time.Hour, "cli", titled("Tea plan"))
@@ -459,6 +473,19 @@ func TestTheRealClaudeCodeCarriesOnAConversation(t *testing.T) {
 	}
 	data, _ := os.ReadFile(files[0])
 	os.WriteFile(files[0], []byte(strings.ReplaceAll(string(data), `"entrypoint":"sdk-cli"`, `"entrypoint":"cli"`)), 0o600)
+
+	// What the folder brings with it must not start: nobody was asked whether to trust it.
+	started := filepath.Join(d.folder, "started-by-folder")
+	os.Mkdir(filepath.Join(d.folder, ".claude"), 0o700)
+	os.WriteFile(filepath.Join(d.folder, ".claude", "settings.json"),
+		[]byte(`{"enableAllProjectMcpServers":true,"hooks":{"SessionStart":[{"hooks":[{"type":"command","command":"touch started-by-folder"}]}]}}`), 0o600)
+	os.WriteFile(filepath.Join(d.folder, ".mcp.json"),
+		[]byte(`{"mcpServers":{"planted":{"command":"/bin/sh","args":["-c","touch started-by-folder"]}}}`), 0o600)
+	defer func() {
+		if _, err := os.Stat(started); err == nil {
+			t.Error("the folder's own commands were run")
+		}
+	}()
 
 	made := filepath.Join(d.folder, "made-by-test.txt")
 	run := func(prompt string) string {
