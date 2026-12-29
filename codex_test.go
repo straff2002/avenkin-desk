@@ -419,7 +419,7 @@ func TestWhatCodexAsksIsPutInWords(t *testing.T) {
 		{"item/fileChange/requestApproval", `{"itemId":"gone"}`, "Delete the file a.go.", "Delete a.go", true},
 		{"item/fileChange/requestApproval", `{"itemId":"move"}`, "Change the file a.go, moved to /etc/a.go.", "moved to /etc/a.go", true},
 		{"item/fileChange/requestApproval", `{"itemId":"mix"}`, "Change the file a.go and 1 more, 1 of them deleted.", "Create a.go\nDelete b.go", true},
-		{"item/fileChange/requestApproval", `{"itemId":"long"}`, "Write the file a.go and 1 more.", "Create .git/hooks/pre-commit", true},
+		{"item/fileChange/requestApproval", `{"itemId":"long"}`, "Write the file a.go and 1 more.", "Create " + filepath.FromSlash(".git/hooks/pre-commit"), true},
 		{"item/fileChange/requestApproval", `{"itemId":"line"}`, "Delete the file a.go<U+000A>Create b.go and 1 more.", "Delete a.go<U+000A>Create b.go\nDelete c.go", true},
 		{"item/commandExecution/requestApproval", `{"kind":"writeStdin","command":"write_stdin --session-id 7 y","cwd":"/w/app"}`,
 			"Run this command: write_stdin --session-id 7 y", "types into a program that is already running", true},
