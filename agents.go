@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"time"
 )
@@ -22,9 +23,12 @@ type agent struct {
 var errNotFound = errors.New("not found")
 
 func claudeCode(home string) agent {
+	own := filepath.Join(home, ".local", "bin", "claude")
+	if runtime.GOOS == "windows" {
+		own += ".exe"
+	}
 	return agent{name: "Claude Code", program: "claude",
-		places: []string{filepath.Join(home, ".local", "bin", "claude"), filepath.Join(home, ".local", "bin", "claude.exe"),
-			"/opt/homebrew/bin/claude", "/usr/local/bin/claude"},
+		places: append([]string{own}, sharedPlaces(runtime.GOOS, "claude")...),
 		forget: []string{"mcp", "remove", "--scope", "user", "avenkin-desk"}, // it refuses to add one twice
 		add:    []string{"mcp", "add", "--scope", "user", "avenkin-desk", "--"},
 		then:   "Start a new Claude Code session, send a picture from Avenkin, and ask about the picture from your glasses."}
@@ -33,10 +37,25 @@ func claudeCode(home string) agent {
 // ChatGPT's desktop app carries Codex inside it, and the two share one list of tools.
 func chatGPTAndCodex() agent {
 	return agent{name: "ChatGPT and Codex", program: "codex",
-		places: []string{"/opt/homebrew/bin/codex", "/usr/local/bin/codex",
-			"/Applications/ChatGPT.app/Contents/Resources/codex-cli/bin/codex"},
-		add:  []string{"mcp", "add", "avenkin-desk", "--"},
-		then: "Restart ChatGPT or Codex, send a picture from Avenkin, and ask about the picture from your glasses."}
+		places: sharedPlaces(runtime.GOOS, "codex"),
+		add:    []string{"mcp", "add", "avenkin-desk", "--"},
+		then:   "Restart ChatGPT or Codex, send a picture from Avenkin, and ask about the picture from your glasses."}
+}
+
+// sharedPlaces is where a program is on this system when it is there for everyone. None on Windows, where
+// these would be folders any account may make at the top of the drive.
+func sharedPlaces(system, program string) []string {
+	switch system {
+	case "darwin":
+		places := []string{"/opt/homebrew/bin/" + program, "/usr/local/bin/" + program}
+		if program == "codex" {
+			places = append(places, "/Applications/ChatGPT.app/Contents/Resources/codex-cli/bin/codex")
+		}
+		return places
+	case "windows":
+		return nil
+	}
+	return []string{"/usr/local/bin/" + program}
 }
 
 func (a agent) find() (string, error) {

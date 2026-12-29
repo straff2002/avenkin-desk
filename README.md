@@ -39,7 +39,8 @@ NOTARY_PROFILE=avenkin ./package.sh 0.6.0
 It makes the Mac disk image (signed, and checked by Apple when `NOTARY_PROFILE` names a profile), the
 Windows zips, the Linux archives and `SHA256SUMS`, and publishes nothing. The website's page links to a
 GitHub release called `v<version>`, so publish that before the page that names it. It stops when this
-computer's Go isn't the version CI tests with; `ALLOW_OTHER_GO=1` builds anyway.
+computer's Go isn't the version CI tests with; `ALLOW_OTHER_GO=1` builds anyway. It builds a copy of the
+last commit, and stops when something in the folder isn't committed.
 
 ## The icon
 
@@ -217,8 +218,11 @@ message, a question or a request for permission has waited a few seconds, the ph
   the phone asked. An agent you let run commands could run `avenkin-desk tell`, like any other program here.
 - Questions and answers are kept in memory only, for an hour, and never printed. The agent keeps its
   own record of the session.
-- The phone can start an agent in one way: Claude Code, on a past conversation asked for by name. An agent that
-  looks at a picture passes it to its own service.
+- The phone can start an agent in one way: Claude Code, on a past conversation asked for by name. It then uses
+  your own Claude Code settings and not the folder's: a folder can bring commands and tool servers that start by
+  themselves, and nobody is at the screen to say whether to trust it. So a project's own
+  settings, `CLAUDE.md` and `.mcp.json` aren't used there. Something too long to show you in full is refused.
+- An agent that looks at a picture passes it to its own service.
 - The only place this program calls by itself is `push.avenkin.com`, for a phone with notifications on. No question,
   answer, picture or name is in the call.
 
