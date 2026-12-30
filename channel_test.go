@@ -406,6 +406,12 @@ func TestOnlyWhatWasHeardWholeIsApprovedByEar(t *testing.T) {
 		{"Bash", `{"command":"ls -la /tmp/x.txt"}`, "Run this command: ls -la /tmp/x.txt", false},
 		{"mcp__mail__send", `{"description":"all of them"}`, "Use the tool mail send with description (the agent's words): all of them", false},
 		{"", `null`, "Use the tool unnamed.", true},
+		// An argument's name is part of what is approved, and only a shell command's description is set aside.
+		{"mcp__a__run", `{"command":"list","description":"delete everything"}`, "Use the tool a run.", true},
+		{"mcp__a__run", `{"; $(x)":"a"}`, "Use the tool a run with ; $(x): a", true},
+		{"mcp__a__run", `{"to\u202e":"a"}`, "Use the tool a run with to: a", true},
+		{"mcp__a__run", `{"send_to":"a"}`, "Use the tool a run with send_to: a", false},
+		{"mcp__a__run", `{"to":"\u3164"}`, "Use the tool a run with to: ", true},
 	} {
 		a := describe(c.tool, "It only lists files", c.input)
 		if a.Spoken != c.spoken || a.NeedsScreen != c.screen {
@@ -420,6 +426,33 @@ func TestOnlyWhatWasHeardWholeIsApprovedByEar(t *testing.T) {
 	}
 	if a := describe("Write", "", `{"file_path":"a","content":"`+strings.Repeat("b", maxDetailRunes)+`"}`); !a.NeedsScreen || !strings.Contains(a.Detail, "left out") {
 		t.Error("a cut has to be said")
+	}
+	for input, shown := range map[string]string{
+		`{"command":"# tidy\rrm x"}`:               "# tidy<U+000D>rm x",
+		`{"command":"rm \u202etxt.a"}`:             "rm <U+202E>txt.a",
+		`{"command":"list","to\u200b":"a"}`:        "to<U+200B>: a",
+		`{"command":"list","description\u200b":1}`: "description<U+200B>: 1",
+	} {
+		if a := describe("Bash", "", input); !a.NeedsScreen || !strings.Contains(a.Detail, shown) || !strings.Contains(a.Detail, "hidden characters") {
+			t.Errorf("%s\n%+v", input, a)
+		}
+	}
+	if a := describe("mcp__a__run", "", `{"command":"list","description":"delete everything"}`); !strings.Contains(a.Detail, "(the agent's words): delete everything") {
+		t.Error("every argument is shown", a)
+	}
+	for _, c := range []struct {
+		tool, input string
+		cut         bool
+	}{
+		{"Write", `{"file_path":"a","content":"` + strings.Repeat("b", maxDetailRunes) + `"}`, true},
+		{"Write", `{"file_path":"` + strings.Repeat("b", maxPromptRunes+1) + `","content":"a"}`, true},
+		{"mcp__a__run", `{"` + strings.Repeat("b", maxArgumentName+1) + `":"a"}`, true},
+		{"Write", `{"file_path":"a","content":"hal`, true},
+		{"Write", `{"file_path":"a","content":"wait ⋯ done"}`, false},
+	} {
+		if a := describe(c.tool, "", c.input); a.Cut != c.cut || !a.NeedsScreen || !strings.Contains(a.Detail, "left out") {
+			t.Errorf("%.40s: cut %v, %q", c.input, a.Cut, a.Detail[max(0, len(a.Detail)-120):])
+		}
 	}
 }
 

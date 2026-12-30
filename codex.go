@@ -66,6 +66,10 @@ type codexMessage struct {
 type codexChange struct {
 	Path string `json:"path"`
 	Diff string `json:"diff"`
+	Kind struct {
+		Type string `json:"type"`
+		Move string `json:"move_path"`
+	} `json:"kind"`
 }
 
 type codexRequest struct {
@@ -310,6 +314,7 @@ func (b *codexBridge) approval(m codexMessage) []fromSession {
 		ItemID      string          `json:"itemId"`
 		Reason      string          `json:"reason"`
 		Command     string          `json:"command"`
+		Kind        string          `json:"kind"`
 		Folder      string          `json:"cwd"`
 		GrantRoot   string          `json:"grantRoot"`
 		Permissions json.RawMessage `json:"permissions"`
@@ -325,12 +330,23 @@ func (b *codexBridge) approval(m codexMessage) []fromSession {
 	tool, input := "", map[string]any{}
 	switch {
 	case m.Method == "item/commandExecution/requestApproval" && p.Network != nil:
+		if p.Network.Host == "" {
+			return b.leaveToTheComputer()
+		}
 		tool, input["address"] = "network", p.Network.Protocol+" "+p.Network.Host
 		if p.Command != "" {
 			input["command"] = innerCommand(p.Command)
 		}
 	case m.Method == "item/commandExecution/requestApproval":
+		if strings.TrimSpace(p.Command) == "" { // nothing to show, so nothing to approve
+			return b.leaveToTheComputer()
+		}
 		tool, input["command"] = "Bash", innerCommand(p.Command)
+		if p.Kind == "writeStdin" {
+			input["note"] = "This types into a program that is already running."
+		} else if p.Kind != "" && p.Kind != "command" {
+			input["kind"] = p.Kind
+		}
 		if isSet(p.More) {
 			input["permissions"] = p.More
 		}
@@ -338,28 +354,15 @@ func (b *codexBridge) approval(m codexMessage) []fromSession {
 			input["folder"] = p.Folder
 		}
 	case m.Method == "item/fileChange/requestApproval":
-		tool = "Edit"
-		changes := b.files[p.ItemID]
-		var names, diffs []string
-		for _, c := range changes {
-			name := c.Path
-			if within, err := filepath.Rel(b.folder, c.Path); err == nil && filepath.IsLocal(within) {
-				name = within
-			}
-			names, diffs = append(names, name), append(diffs, name+"\n"+c.Diff)
-		}
-		if len(names) == 0 { // changes proposed before this program joined: nobody approves those unseen
+		var shown bool
+		if tool, shown = b.describeChanges(b.files[p.ItemID], input); !shown {
 			return b.leaveToTheComputer()
 		}
-		if input["file_path"] = names[0]; len(names) > 1 {
-			input["file_path"] = fmt.Sprintf("%s and %d more", names[0], len(names)-1)
-		}
-		input["changes"] = strings.Join(diffs, "\n\n")
 		if p.GrantRoot != "" {
 			input["also allows changes in"] = p.GrantRoot
 		}
 	case m.Method == "item/permissions/requestApproval" && isSet(p.Permissions):
-		tool, input["permissions"], input["for"] = "more permissions", p.Permissions, "the rest of this question"
+		tool, input["permissions"], input["for"] = "more permissions", p.Permissions, "the rest of what Codex is doing now, work from the computer included"
 	default:
 		return nil
 	}
@@ -370,6 +373,58 @@ func (b *codexBridge) approval(m codexMessage) []fromSession {
 	key := string(m.ID)
 	b.asked[key] = codexRequest{id: m.ID, permissions: p.Permissions}
 	return []fromSession{{Type: "prompt", Request: "codex-" + key, Tool: tool, Says: p.Reason, Input: string(data)}}
+}
+
+// describeChanges says what a change does to each file before any of its contents, so that a long one can't
+// push a later file out of sight. False when the phone couldn't show that: nobody approves those unseen.
+func (b *codexBridge) describeChanges(changes []codexChange, input map[string]any) (string, bool) {
+	within := func(path string) string {
+		if short, err := filepath.Rel(b.folder, path); err == nil && filepath.IsLocal(short) {
+			path = short
+		}
+		return strings.ReplaceAll(path, "\n", "<U+000A>") // a name can't pose as another line of the list
+	}
+	var files, contents []string
+	var tool, first string
+	deleted := 0
+	for i, c := range changes {
+		name, does := within(c.Path), ""
+		switch {
+		case c.Kind.Type == "add":
+			does = "Write"
+		case c.Kind.Type == "delete":
+			does = deleteFile
+			deleted++
+		case c.Kind.Type == "update":
+			does = "Edit"
+		default:
+			return "", false
+		}
+		if c.Kind.Move != "" {
+			name += ", moved to " + within(c.Kind.Move)
+		}
+		if i == 0 {
+			tool, first = does, name
+		} else if does != tool {
+			tool = "Edit"
+		}
+		line := map[string]string{"Write": "Create ", "Edit": "Change ", deleteFile: "Delete "}[does] + name
+		files, contents = append(files, line), append(contents, line+"\n"+c.Diff)
+	}
+	list := strings.Join(files, "\n")
+	if len(files) == 0 || len([]rune(list)) > maxDetailRunes/2 {
+		return "", false
+	}
+	input["file_path"] = first
+	if len(files) > 1 {
+		input["file_path"] = fmt.Sprintf("%s and %d more", first, len(files)-1)
+		if deleted > 0 && tool != deleteFile {
+			input["file_path"] = fmt.Sprintf("%s, %d of them deleted", input["file_path"], deleted)
+		}
+		input["all files"] = "\n" + list
+	}
+	input["changes"] = strings.Join(contents, "\n\n")
+	return tool, true
 }
 
 func isSet(raw json.RawMessage) bool { return len(raw) > 0 && string(raw) != "null" }

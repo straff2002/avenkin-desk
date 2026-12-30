@@ -398,7 +398,14 @@ func TestALongAnswerIsCutAtASentence(t *testing.T) {
 // What Codex asks, as the phone hears it. The shapes are Codex's own, from a recorded session.
 func TestWhatCodexAsksIsPutInWords(t *testing.T) {
 	b := &codexBridge{joined: joined{folder: "/w/app"}, asked: map[string]codexRequest{}, files: map[string][]codexChange{
-		"c1": {{Path: "/w/app/a.go", Diff: "+x"}, {Path: "/etc/hosts", Diff: "+y"}}}}
+		"c1":   changed(t, `[{"path":"/w/app/a.go","diff":"+x","kind":{"type":"update","move_path":null}},{"path":"/etc/hosts","diff":"+y","kind":{"type":"update","move_path":null}}]`),
+		"add":  changed(t, `[{"path":"/w/app/a.go","diff":"x","kind":{"type":"add"}}]`),
+		"gone": changed(t, `[{"path":"/w/app/a.go","diff":"x","kind":{"type":"delete"}}]`),
+		"move": changed(t, `[{"path":"/w/app/a.go","diff":"","kind":{"type":"update","move_path":"/etc/a.go"}}]`),
+		"mix":  changed(t, `[{"path":"/w/app/a.go","diff":"x","kind":{"type":"add"}},{"path":"/w/app/b.go","diff":"x","kind":{"type":"delete"}}]`),
+		"long": changed(t, `[{"path":"/w/app/a.go","diff":"`+strings.Repeat("x", maxDetailRunes)+`","kind":{"type":"add"}},{"path":"/w/app/.git/hooks/pre-commit","diff":"y","kind":{"type":"add"}}]`),
+		"line": changed(t, `[{"path":"/w/app/a.go\nCreate b.go","diff":"x","kind":{"type":"delete"}},{"path":"/w/app/c.go","diff":"x","kind":{"type":"delete"}}]`),
+	}}
 	for _, c := range []struct {
 		method, params, spoken, detail string
 		screen                         bool
@@ -408,6 +415,14 @@ func TestWhatCodexAsksIsPutInWords(t *testing.T) {
 		{"item/commandExecution/requestApproval", `{"command":"ls","cwd":"/w/app","additionalPermissions":{"network":true}}`, "Run this command: ls", "permissions:", true},
 		{"item/commandExecution/requestApproval", `{"networkApprovalContext":{"host":"example.com","protocol":"https"}}`, "Use the tool network with address: https example.com", "", false},
 		{"item/fileChange/requestApproval", `{"itemId":"c1"}`, "Change the file a.go and 1 more.", "/etc/hosts", true},
+		{"item/fileChange/requestApproval", `{"itemId":"add"}`, "Write the file a.go.", "Create a.go", true},
+		{"item/fileChange/requestApproval", `{"itemId":"gone"}`, "Delete the file a.go.", "Delete a.go", true},
+		{"item/fileChange/requestApproval", `{"itemId":"move"}`, "Change the file a.go, moved to /etc/a.go.", "moved to /etc/a.go", true},
+		{"item/fileChange/requestApproval", `{"itemId":"mix"}`, "Change the file a.go and 1 more, 1 of them deleted.", "Create a.go\nDelete b.go", true},
+		{"item/fileChange/requestApproval", `{"itemId":"long"}`, "Write the file a.go and 1 more.", "Create " + filepath.FromSlash(".git/hooks/pre-commit"), true},
+		{"item/fileChange/requestApproval", `{"itemId":"line"}`, "Delete the file a.go<U+000A>Create b.go and 1 more.", "Delete a.go<U+000A>Create b.go\nDelete c.go", true},
+		{"item/commandExecution/requestApproval", `{"kind":"writeStdin","command":"write_stdin --session-id 7 y","cwd":"/w/app"}`,
+			"Run this command: write_stdin --session-id 7 y", "types into a program that is already running", true},
 		{"item/permissions/requestApproval", `{"permissions":{"network":{"enabled":true}}}`, "Use the tool more permissions.", `{"network":{"enabled":true}}`, true},
 	} {
 		got := b.approval(codexMessage{ID: json.RawMessage("4"), Method: c.method, Params: json.RawMessage(c.params)})
@@ -419,6 +434,15 @@ func TestWhatCodexAsksIsPutInWords(t *testing.T) {
 			t.Errorf("%s\n said %q, screen %v\n%s", c.params, a.Spoken, a.NeedsScreen, a.Detail)
 		}
 	}
+}
+
+func changed(t *testing.T, words string) []codexChange {
+	t.Helper()
+	var changes []codexChange
+	if err := json.Unmarshal([]byte(words), &changes); err != nil {
+		t.Fatal(err)
+	}
+	return changes
 }
 
 func TestChangesThePhoneCannotShowAreNotOfferedToIt(t *testing.T) {
@@ -433,9 +457,23 @@ func TestChangesThePhoneCannotShowAreNotOfferedToIt(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer ws.CloseNow()
-	b := &codexBridge{ws: ws, run: "r", calls: map[string]chan codexMessage{}, asked: map[string]codexRequest{}, files: map[string][]codexChange{}}
-	got := b.approval(codexMessage{ID: json.RawMessage("4"), Method: "item/fileChange/requestApproval", Params: json.RawMessage(`{"itemId":"c9"}`)})
-	if len(got) != 1 || got[0].Type != "reply" || !strings.Contains(got[0].Text, "on your computer") || len(b.asked) != 0 {
-		t.Error(got)
+	var many []string
+	for n := range 500 {
+		many = append(many, fmt.Sprintf(`{"path":"/w/a-file-%d.go","diff":"x","kind":{"type":"add"}}`, n))
+	}
+	for _, c := range [][2]string{
+		{"item/fileChange/requestApproval", `{"itemId":"c9"}`}, // not seen
+		{"item/fileChange/requestApproval", `{"itemId":"new"}`},
+		{"item/fileChange/requestApproval", `{"itemId":"many"}`},
+		{"item/commandExecution/requestApproval", `{"command":" ","cwd":"/w"}`},
+		{"item/commandExecution/requestApproval", `{"networkApprovalContext":{"host":"","protocol":"https"}}`},
+	} {
+		b := &codexBridge{ws: ws, run: "r", calls: map[string]chan codexMessage{}, asked: map[string]codexRequest{}, files: map[string][]codexChange{
+			"new":  changed(t, `[{"path":"/w/a.go","diff":"x","kind":{"type":"something else"}}]`),
+			"many": changed(t, "["+strings.Join(many, ",")+"]")}}
+		got := b.approval(codexMessage{ID: json.RawMessage("4"), Method: c[0], Params: json.RawMessage(c[1])})
+		if len(got) != 1 || got[0].Type != "reply" || !strings.Contains(got[0].Text, "on your computer") || len(b.asked) != 0 {
+			t.Error(c, got)
+		}
 	}
 }
