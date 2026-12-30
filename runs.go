@@ -67,6 +67,9 @@ func (r *receiver) begin(w http.ResponseWriter, req *http.Request, past bool) {
 		r.past.starting.Lock()
 		defer r.past.starting.Unlock()
 	}
+	// only is the session just made for a past conversation. The question goes to that one and no other,
+	// whatever else is open under a name that sounds the same.
+	var only *session
 	if past && !r.hub.wasAsked(request) {
 		// One that is open and takes questions is asked there.
 		if body.Project = r.hub.openAs(body.Conversation); body.Project == "" {
@@ -76,6 +79,7 @@ func (r *receiver) begin(w http.ResponseWriter, req *http.Request, past bool) {
 				return
 			}
 			if body.Project = name; b != nil {
+				only = b.s
 				defer b.leaveIfIdle()
 			}
 		}
@@ -83,7 +87,7 @@ func (r *receiver) begin(w http.ResponseWriter, req *http.Request, past bool) {
 	var picture string
 	if len(body.Image) > 0 {
 		// Nothing is kept for a question that can't be asked.
-		if err := r.hub.canAsk(request, body.Project); err != nil {
+		if err := r.hub.canAsk(request, body.Project, only); err != nil {
 			r.refuseRun(w, err)
 			return
 		}
@@ -91,7 +95,7 @@ func (r *receiver) begin(w http.ResponseWriter, req *http.Request, past bool) {
 		if !idPattern.MatchString(id) {
 			id = newID()
 		}
-		p, fresh, err := r.store.Add(id, "", body.Image)
+		p, fresh, err := r.store.AddFrom(phoneOf(req), id, "", body.Image)
 		if errors.Is(err, errBadPicture) {
 			refuse(w, http.StatusBadRequest, "bad_picture")
 			return
@@ -104,11 +108,18 @@ func (r *receiver) begin(w http.ResponseWriter, req *http.Request, past bool) {
 		}
 		picture = p.ID
 	}
-	v, err := r.hub.ask(request, body.Prompt, body.Project, picture, body.CheckIns)
+	var v view
+	var err error
+	if only != nil {
+		v, err = r.hub.askSession(only, request, body.Prompt, picture, body.CheckIns)
+	} else {
+		v, err = r.hub.ask(request, body.Prompt, body.Project, picture, body.CheckIns)
+	}
 	if err != nil {
 		r.refuseRun(w, err)
 		return
 	}
+	r.hub.owned(v.ID, phoneOf(req))
 	send(w, http.StatusOK, v)
 }
 

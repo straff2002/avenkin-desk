@@ -140,6 +140,12 @@ func (s *Store) phoneRecord(id string) (pairedPhone, bool) {
 	return p, err == nil && json.Unmarshal(data, &p) == nil && p.ID == id
 }
 
+// isPaired is whether a phone still has its record.
+func (s *Store) isPaired(id string) bool {
+	_, ok := s.phoneRecord(id)
+	return ok
+}
+
 // phones is every paired phone, the first to pair first.
 func (s *Store) phones() []pairedPhone {
 	entries, _ := os.ReadDir(s.phoneFile(""))

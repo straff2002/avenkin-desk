@@ -139,6 +139,11 @@ func (b *background) hear(m toSession) bool {
 	defer b.mu.Unlock()
 	switch m.Type {
 	case "ask":
+		// It is there for the one question it was opened for. A second would start Claude Code on the
+		// conversation again, with none of what openPast checks.
+		if b.run != "" {
+			return false
+		}
 		ctx, stop := context.WithCancel(context.Background())
 		b.run, b.stop = m.Run, stop
 		b.past.runs.Add(1)
@@ -181,6 +186,10 @@ func (b *background) stopWhenOver(ctx context.Context, stop func()) {
 			stop()
 			return
 		case <-tick.C:
+			// Turned off in the menu: that ends the ones at work too, not only the next to be asked for.
+			if b.store != nil && b.store.pastOff() {
+				b.hub.gaveUp(b.s, b.asked(), pastTurnedOff)
+			}
 			b.hub.mu.Lock()
 			b.hub.tidy()
 			over := b.s.run == nil
@@ -191,6 +200,15 @@ func (b *background) stopWhenOver(ctx context.Context, stop func()) {
 			}
 		}
 	}
+}
+
+const pastTurnedOff = "Past conversations were turned off on your computer, so this one was stopped."
+
+// asked is the question this one was opened for.
+func (b *background) asked() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.run
 }
 
 func (b *background) arguments(run string) ([]string, error) {
@@ -301,7 +319,7 @@ func (h *hub) serveBehind(c net.Conn, lines lineReader, m fromSession) {
 		_ = c.SetWriteDeadline(time.Now().Add(10 * time.Second))
 		_ = json.NewEncoder(c).Encode(reply)
 	}
-	if b == nil {
+	if b == nil || b.store != nil && b.store.pastOff() {
 		say(toSession{Type: "verdict", Problem: "that question is no longer open"})
 		return
 	}

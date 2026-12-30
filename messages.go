@@ -73,8 +73,13 @@ func (h *hub) waitingNow() (messages, questions, runs []map[string]any, change s
 	list := []map[string]any{}
 	for _, m := range h.messages {
 		// An age, not a time: the two clocks may differ.
-		list = append(list, map[string]any{"id": m.ID, "text": m.Text,
-			"ageSeconds": max(0, int(h.now().Sub(m.At).Seconds()))})
+		one := map[string]any{"id": m.ID, "text": m.Text,
+			"ageSeconds": max(0, int(h.now().Sub(m.At).Seconds()))}
+		if m.Run != "" {
+			// An agent's word on its work, not something the person's own script sent with `tell`.
+			one["kind"], one["run"] = "checkin", m.Run
+		}
+		list = append(list, one)
 	}
 	return list, h.openAsks(), h.followed(), h.change()
 }

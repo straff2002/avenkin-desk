@@ -302,6 +302,11 @@ func showAgents(out io.Writer) error {
 	if err != nil {
 		return err
 	}
+	if notInstalled(path) {
+		// The lines below name where this program is, and an agent keeps the line it was given.
+		fmt.Fprint(out, "Avenkin Desk is running from its disk image, which goes away when you eject it. "+
+			"Move it to your Applications folder first, and run this from there.\n\n")
+	}
 	codex, claude := agentLines(path)
 	fmt.Fprintf(out, `Run the line for the agent you use, once. It adds a tool that can look at the
 pictures you sent, and nothing else.

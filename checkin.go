@@ -3,6 +3,7 @@ package main
 import (
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 )
 
@@ -66,7 +67,9 @@ func (h *hub) progress(s *session, run, text string) error {
 	if s.run.checks == nil {
 		return errors.New("the user didn't ask for check-ins on this one. Answer with reply when you have the answer")
 	}
-	text = cleanBlock(text)
+	// One line: it is said after this program's own words about the question, and a line of its own would
+	// read as another message.
+	text = strings.Join(strings.Fields(cleanBlock(text)), " ")
 	if text == "" {
 		return errors.New("the update was empty")
 	}

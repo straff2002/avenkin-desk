@@ -36,6 +36,8 @@ type Picture struct {
 	Note     string    `json:"note,omitempty"`
 	Width    int       `json:"width"`
 	Height   int       `json:"height"`
+	// Phone is the paired phone that sent it, when that is known. Its pictures go when it is removed.
+	Phone string `json:"phone,omitempty"`
 }
 
 // Store keeps the paired phones and the last few pictures in one private folder.
@@ -103,6 +105,11 @@ func (s *Store) SetPort(port int) error {
 // Add saves one picture, and says whether it is new. The same id sent again is the phone retrying,
 // and changes nothing.
 func (s *Store) Add(id, note string, data []byte) (Picture, bool, error) {
+	return s.AddFrom("", id, note, data)
+}
+
+// AddFrom is Add for a picture from one paired phone.
+func (s *Store) AddFrom(phone, id, note string, data []byte) (Picture, bool, error) {
 	if !idPattern.MatchString(id) {
 		return Picture{}, false, errBadID
 	}
@@ -117,7 +124,7 @@ func (s *Store) Add(id, note string, data []byte) (Picture, bool, error) {
 	if p, err := s.record(id); err == nil {
 		return p, false, nil
 	}
-	p := Picture{ID: id, Received: s.now().UTC(), Note: cleanNote(note), Width: config.Width, Height: config.Height}
+	p := Picture{ID: id, Received: s.now().UTC(), Note: cleanNote(note), Width: config.Width, Height: config.Height, Phone: phone}
 	record, err := json.Marshal(p)
 	if err != nil {
 		return Picture{}, false, err
@@ -148,18 +155,30 @@ func (s *Store) record(id string) (Picture, error) {
 	return p, nil
 }
 
-// List is what may still be shown, newest first.
+// List is what may still be shown, newest first. A picture from a phone that was removed since isn't: whoever
+// was shut out has nothing left here for an agent to be shown as the person's own.
 func (s *Store) List() []Picture {
 	entries, _ := os.ReadDir(s.pictures())
 	var list []Picture
+	paired := map[string]bool{}
 	for _, e := range entries {
 		id, ok := strings.CutSuffix(e.Name(), ".json")
 		if !ok || !idPattern.MatchString(id) {
 			continue
 		}
-		if p, err := s.record(id); err == nil && s.now().Sub(p.Received) < keepFor {
-			list = append(list, p)
+		p, err := s.record(id)
+		if err != nil || s.now().Sub(p.Received) >= keepFor {
+			continue
 		}
+		if p.Phone != "" {
+			if _, looked := paired[p.Phone]; !looked {
+				paired[p.Phone] = s.isPaired(p.Phone)
+			}
+			if !paired[p.Phone] {
+				continue
+			}
+		}
+		list = append(list, p)
 	}
 	sort.Slice(list, func(i, j int) bool { return list[i].Received.After(list[j].Received) })
 	if len(list) > keepPictures {
