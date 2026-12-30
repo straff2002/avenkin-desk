@@ -38,7 +38,9 @@ type mcpServer struct {
 	out   *json.Encoder
 
 	// agent is who is asking; wait is for tests. asking holds the calls of ask_user not yet answered.
+	// asker is this process and no other, made new each time it starts.
 	agent  string
+	asker  string
 	wait   time.Duration
 	askMu  sync.Mutex
 	asking map[string]io.Closer
@@ -51,7 +53,7 @@ type rpcMessage struct {
 }
 
 func newMCP(store *Store, out io.Writer) *mcpServer {
-	s := &mcpServer{store: store, out: json.NewEncoder(out)}
+	s := &mcpServer{store: store, out: json.NewEncoder(out), asker: newID()}
 	s.out.SetEscapeHTML(false)
 	return s
 }

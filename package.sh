@@ -64,7 +64,8 @@ compile() { # system processor file [linker flags]
   # The Mac's menu bar needs Apple's own frameworks, so only that build uses the C compiler.
   local c=0
   [[ "$1" == darwin ]] && c=1
-  (cd "$root" && GOOS="$1" GOARCH="$2" CGO_ENABLED=$c MACOSX_DEPLOYMENT_TARGET=13.0 \
+  # Only the modules go.mod and go.sum name, and no workspace file from a folder above the copy.
+  (cd "$root" && GOWORK=off GOFLAGS=-mod=readonly GOOS="$1" GOARCH="$2" CGO_ENABLED=$c MACOSX_DEPLOYMENT_TARGET=13.0 \
     CGO_CFLAGS="-O2 -mmacosx-version-min=13.0" CGO_LDFLAGS="-mmacosx-version-min=13.0" \
     go build -trimpath -ldflags "-s -w -X main.programVersion=$version ${4:-}" -o "$3" .)
 }

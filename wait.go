@@ -36,12 +36,15 @@ type waiter struct {
 	line *channel      // nil when the conversation isn't a session
 	stop chan struct{} // ends line
 
-	queued *toSession    // a question the agent hasn't been given
-	open   string        // the one it was given and hasn't answered
-	news   chan struct{} // closed when a question arrives
-	calls  int
-	last   time.Time // when there last was a question, or the waiting began
-	leave  *time.Timer
+	queued *toSession // a question the agent hasn't been given
+	open   string     // the one it was given and hasn't answered
+	// cancelled is one it was given that the person then cancelled, until the agent has been told. Nothing
+	// reaches the conversation from outside, so it hears at its next call.
+	cancelled string
+	news      chan struct{} // closed when a question arrives
+	calls     int
+	last      time.Time // when there last was a question, or the waiting began
+	leave     *time.Timer
 }
 
 // stopWaiting is a call the agent gave up, in the place of a connection (mcpServer.asking).
@@ -77,6 +80,13 @@ func (w *waiter) wait(request, name string) map[string]any {
 			w.ended(true)
 			w.mu.Unlock()
 			return nil
+		}
+		if run := w.cancelled; run != "" {
+			w.cancelled = ""
+			w.ended(false)
+			w.mu.Unlock()
+			return said(false, fmt.Sprintf("The user no longer wants the question with run_id %q answered. "+
+				"Stop working on it and don't reply to it. Then call wait_for_phone again.", run))
 		}
 		if m := w.queued; m != nil {
 			w.queued, w.open, w.last = nil, m.Run, time.Now()
@@ -132,8 +142,12 @@ func (w *waiter) begin(name string) error {
 	}
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	if w.line != nil && w.name != name && w.open == "" && w.queued == nil && w.calls == 0 {
+	if idle := w.open == "" && w.queued == nil && w.calls == 0; w.line != nil && w.name != name && idle {
 		w.close()
+	} else if w.line != nil && spokenKey(w.name) != spokenKey(name) {
+		// One process may serve several of the app's conversations. A question is for the one it was put to.
+		return fmt.Errorf("another conversation of this app is taking the phone's questions, and only one at a time can. " +
+			"If that was this conversation under another name, call wait_for_phone with the name it used before")
 	}
 	if w.line == nil {
 		first, err := w.mcp.store.dialLink()
@@ -211,7 +225,7 @@ func (w *waiter) close() {
 	}
 	line := w.line
 	close(w.stop)
-	w.line, w.open, w.queued = nil, "", nil
+	w.line, w.open, w.queued, w.cancelled = nil, "", nil, ""
 	go line.drop()
 }
 
@@ -237,7 +251,7 @@ func (w *waiter) told(line *channel, m toSession) {
 			w.queued = nil
 		}
 		if w.open == m.Run {
-			w.open = ""
+			w.open, w.cancelled = "", m.Run
 		}
 		w.leaveSoon()
 	}
@@ -257,7 +271,15 @@ func (w *waiter) lost(line *channel) {
 func (w *waiter) pass(kind, run, words string) map[string]any {
 	w.mu.Lock()
 	line := w.line
+	stopped := run != "" && run == w.cancelled
+	if stopped {
+		w.cancelled = ""
+	}
 	w.mu.Unlock()
+	if stopped {
+		return map[string]any{"isError": true, "content": []any{text("Not sent: the user cancelled this question. " +
+			"Stop working on it, and call wait_for_phone again.")}}
+	}
 	if line == nil {
 		return map[string]any{"isError": true, "content": []any{text("Not sent: there is no question from the user's phone.")}}
 	}

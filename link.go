@@ -32,6 +32,8 @@ type fromSession struct {
 	Says    string `json:"says,omitempty"`
 	Input   string `json:"input,omitempty"`
 	Wait    int    `json:"wait,omitempty"` // seconds
+	// Asker names the one process that asks with ask_user, so that another's same words are another question.
+	Asker string `json:"asker,omitempty"`
 }
 
 func (s *Store) linkPath() string { return s.path("link") }

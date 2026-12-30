@@ -231,7 +231,7 @@ func (b *codexBridge) heard(m codexMessage) []fromSession {
 		}
 		return nil
 	}
-	if b.run == "" || p.ThreadID != b.thread {
+	if b.run == "" || b.thread == "" || p.ThreadID != b.thread {
 		return nil
 	}
 	if b.turn == "" {
@@ -306,7 +306,9 @@ func (b *codexBridge) finish() {
 	thread := b.thread
 	b.run, b.thread, b.turn, b.words, b.steered, b.checks, b.early = "", "", "", "", false, false, nil
 	b.files, b.asked = map[string][]codexChange{}, map[string]codexRequest{}
-	go func() { _, _ = b.call("thread/unsubscribe", map[string]any{"threadId": thread}) }()
+	if thread != "" {
+		go func() { _, _ = b.call("thread/unsubscribe", map[string]any{"threadId": thread}) }()
+	}
 }
 
 func (b *codexBridge) approval(m codexMessage) []fromSession {
@@ -362,6 +364,11 @@ func (b *codexBridge) approval(m codexMessage) []fromSession {
 			input["also allows changes in"] = p.GrantRoot
 		}
 	case m.Method == "item/permissions/requestApproval" && isSet(p.Permissions):
+		// Codex gives these for the rest of the turn. A turn that was going before the phone's question is
+		// the work at the computer, and outlasts the question: what it may do is settled there.
+		if b.steered {
+			return b.leaveToTheComputer()
+		}
 		tool, input["permissions"], input["for"] = "more permissions", p.Permissions, "the rest of what Codex is doing now, work from the computer included"
 	default:
 		return nil
@@ -467,6 +474,10 @@ func shorten(words string, limit int, more string) string {
 func (b *codexBridge) told(m toSession) {
 	switch m.Type {
 	case "ask":
+		// Noted before anything is asked of Codex, so that a cancel that comes meanwhile finds it.
+		b.mu.Lock()
+		b.run, b.thread, b.turn, b.words, b.steered, b.checks = m.Run, "", "", "", false, m.Minutes > 0
+		b.mu.Unlock()
 		go func() {
 			if err := b.ask(m); err != nil {
 				b.mu.Lock()
@@ -504,14 +515,16 @@ func (b *codexBridge) told(m toSession) {
 				return // it had not begun; ask stops it
 			}
 			if steered {
-				_, _ = b.call("turn/steer", map[string]any{"threadId": thread, "expectedTurnId": turn,
-					"input": codexText("The user no longer wants the question from their phone answered. Carry on with the rest.")})
+				_, _ = b.call("turn/steer", map[string]any{"threadId": thread, "expectedTurnId": turn, "input": codexText(noLongerWanted)})
 				return
 			}
 			_, _ = b.call("turn/interrupt", map[string]any{"threadId": thread, "turnId": turn})
 		}()
 	}
 }
+
+// What a turn that isn't the phone's to stop is told when its question is cancelled.
+const noLongerWanted = "The user no longer wants the question from their phone answered. Carry on with the rest."
 
 func codexText(words string) []any { return []any{map[string]any{"type": "text", "text": words}} }
 
@@ -554,7 +567,11 @@ func (b *codexBridge) ask(m toSession) error {
 		return err
 	}
 	b.mu.Lock()
-	b.run, b.thread, b.turn, b.words, b.steered, b.checks = m.Run, thread, "", "", false, m.Minutes > 0
+	if b.run != m.Run { // cancelled meanwhile, before Codex was told anything
+		b.mu.Unlock()
+		return nil
+	}
+	b.thread = thread
 	b.mu.Unlock()
 
 	// A conversation with nothing said in it yet can't be joined, so that one is joined just after.
@@ -585,8 +602,10 @@ func (b *codexBridge) ask(m toSession) error {
 	b.mu.Lock()
 	if b.run != m.Run { // cancelled meanwhile
 		b.mu.Unlock()
-		if !steered {
-			_, err = b.call("turn/interrupt", map[string]any{"threadId": thread, "turnId": turn})
+		if steered {
+			_, _ = b.call("turn/steer", map[string]any{"threadId": thread, "expectedTurnId": turn, "input": codexText(noLongerWanted)})
+		} else {
+			_, _ = b.call("turn/interrupt", map[string]any{"threadId": thread, "turnId": turn})
 		}
 		return nil
 	}

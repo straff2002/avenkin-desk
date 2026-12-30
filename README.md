@@ -65,7 +65,8 @@ desktop app carries Codex inside it and shares its list of tools, so one item ad
 Each phone or tablet that scans a code gets a key of its own, and up to ten can be paired. `avenkin-desk phones`
 lists them, and `avenkin-desk phones remove 2` removes the second. `avenkin-desk phones remove all` removes every
 one, and `avenkin-desk pair --new` does that and shows a new code. The menu has the same under Paired Phones. A
-phone that is removed is shut out at once.
+phone that is removed is shut out at once. Within a few seconds what it asked is cancelled, and the pictures it
+sent are deleted.
 
 A phone paired before 0.6.0 keeps working with its old code until the first phone pairs with a new one.
 
@@ -91,7 +92,8 @@ with several open, say which.
   ahead: the one that sends your answer, the one that shows a picture you sent, and the one that asks you
   something.
 - A prompt can be answered on the phone or in the terminal; the first answer counts. The phone's approval
-  covers that one call.
+  covers that one call. One too long for the phone to show in full can only be refused there: allow it at
+  the computer.
 - A question can lead the session to change things, under the permissions you set there.
 - Cancelling denies a waiting prompt and tells Claude to stop. It can't interrupt a tool already running.
 
@@ -111,7 +113,8 @@ app. It can't join a session in ChatGPT's own window.
 - The question appears in the conversation on the screen. If Codex is working, it is added to that work;
   cancelling then leaves the work going. Otherwise cancelling stops Codex.
 - A prompt can be answered on the phone or in the terminal; the first answer counts. The phone's approval
-  covers that one request.
+  covers that one request. One too long for the phone to show in full can only be refused there, and a request
+  for more permissions in work that was already going is left to the computer.
 - Some things Codex asks can't be answered from the phone. It says so, and they wait on the screen.
 - `go test` tries this with Codex itself and a stand-in for the AI when `AVENKIN_TEST_CODEX` names Codex's
   program. It needs no account.
@@ -159,7 +162,7 @@ last worked in, and the answer goes to the phone and into that conversation. If 
 - It uses the account Claude Code is signed in to here, as typing the question would.
 - Chats on claude.ai, and conversations a script began, aren't found. Codex conversations aren't either.
 - To turn it off: Connect an Agent, then Let Your Phone Continue Past Claude Conversations. On Linux,
-  `touch "$HOME/.config/Avenkin Desk/no-past-conversations"`.
+  `touch "$HOME/.config/Avenkin Desk/no-past-conversations"`. One that is at work then is stopped.
 - `AVENKIN_TEST_CLAUDE` set to Claude Code's program makes `go test` use it, with a stand-in for the AI.
 
 ## Check-ins

@@ -34,8 +34,10 @@ var errNoAsk = errors.New("no_question")
 
 type ask struct {
 	id, who, text string
-	at            time.Time
-	fetched       bool
+	// asker is the one process beside an agent that asked. Two sessions of the same agent are two.
+	asker   string
+	at      time.Time
+	fetched bool
 
 	// calls is how many of the agent's calls are waiting now; left is when the last of them ended.
 	calls int
@@ -50,14 +52,18 @@ type ask struct {
 
 func (a *ask) over() bool { return !a.doneAt.IsZero() }
 
-// startAsk adds a call to a question: the one named, the same words from the same agent, or a new one.
-func (h *hub) startAsk(who, text, id string) (*ask, error) {
+// startAsk is startAskFrom for a caller that didn't say which process it is.
+func (h *hub) startAsk(who, text, id string) (*ask, error) { return h.startAskFrom("", who, text, id) }
+
+// startAskFrom adds a call to a question: the one named, the same words from the same process, or a new one.
+// The same words from another session of that agent are another question: its answer is for whoever asked.
+func (h *hub) startAskFrom(asker, who, text, id string) (*ask, error) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	h.dropOldAsks()
 	text = cleanBlock(text)
 	for _, a := range h.asks {
-		if a.id == id || (id == "" && !a.collected && a.who == who && a.text == text) {
+		if a.id == id || (id == "" && asker != "" && !a.collected && a.asker == asker && a.text == text) {
 			a.calls++
 			return a, nil
 		}
@@ -79,7 +85,7 @@ func (h *hub) startAsk(who, text, id string) (*ask, error) {
 	if open >= maxAsks {
 		return nil, errors.New("too many questions are already waiting for the user")
 	}
-	a := &ask{id: newID(), who: who, text: text, at: h.now(), calls: 1, done: make(chan struct{})}
+	a := &ask{id: newID(), who: who, asker: asker, text: text, at: h.now(), calls: 1, done: make(chan struct{})}
 	h.asks = append(h.asks, a)
 	h.changed()
 	return a, nil
@@ -192,7 +198,7 @@ func (h *hub) serveAsk(c net.Conn, lines lineReader, m fromSession) {
 	if who == "" {
 		who = "An agent"
 	}
-	a, err := h.startAsk(who, m.Text, m.Request)
+	a, err := h.startAskFrom(m.Asker, who, m.Text, m.Request)
 	if err != nil {
 		say(toSession{Type: "asked", Problem: err.Error()})
 		return
@@ -248,7 +254,7 @@ func (s *mcpServer) askUser(request, words, id string) map[string]any {
 	}
 	_ = c.SetDeadline(time.Now().Add(wait + 10*time.Second))
 	var m toSession
-	err = json.NewEncoder(c).Encode(fromSession{Type: "ask", Tool: s.agent, Text: words, Request: id, Wait: int(wait.Seconds())})
+	err = json.NewEncoder(c).Encode(fromSession{Type: "ask", Tool: s.agent, Asker: s.asker, Text: words, Request: id, Wait: int(wait.Seconds())})
 	if err == nil {
 		err = newLines(c).next(&m)
 	}

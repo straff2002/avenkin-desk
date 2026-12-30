@@ -65,13 +65,15 @@ func describe(tool, says, input string) approval {
 	switch {
 	case isCommand:
 		spoken = "Run this command: " + cleanBlock(command)
-		complete = complete && len(order) == 1 && isPlain(command)
+		// A command with nothing in it isn't one that was heard.
+		complete = complete && len(order) == 1 && isPlain(command) && strings.TrimSpace(command) != ""
 		detail.WriteString("Run this command:\n" + showHidden(command))
 		order = without(order, "command")
 	case verb != "" && fields["file_path"] != "":
 		spoken = verb + cleanLine(fields["file_path"], maxPromptRunes) + "."
 		complete = false
-		detail.WriteString(verb + cleanLine(showHidden(fields["file_path"]), maxPromptRunes))
+		hidden = hidden || strings.ContainsAny(fields["file_path"], "\n\t")
+		detail.WriteString(verb + showPath(fields["file_path"]))
 		order = without(order, "file_path")
 	case whole && len(order) == 0:
 		spoken = "Use the tool " + name + "."
@@ -97,7 +99,7 @@ func describe(tool, says, input string) approval {
 	}
 	a := approval{Detail: string(shown), NeedsScreen: !complete || cut, Cut: cut}
 	if cut {
-		a.Detail += "\n\nPart of this is left out. The whole of it is on your computer."
+		a.Detail += "\n\nPart of this is left out, so it can't be allowed from your phone. Allow it on your computer, or say no here."
 	} else if elided {
 		a.Detail += "\n\nPart of this may be left out, where it shows ⋯. The whole of it is on your computer."
 	}
@@ -172,23 +174,33 @@ func isPlain(s string) bool {
 // isHidden is a character that shows as nothing, or changes how the ones around it show.
 func isHidden(r rune) bool {
 	switch r {
-	case '\n', '\t':
+	case '\n', '\t', ' ':
 		return false
-	case unicode.ReplacementChar, '\u2028', '\u2029', '\u115f', '\u1160', '\u3164', '\uffa0': // the last four are blank letters
+	case unicode.ReplacementChar, '\u2028', '\u2029', '\u2800': // the last is Braille's blank
 		return true
 	}
-	return unicode.IsControl(r) || unicode.Is(unicode.Cf, r)
+	// Other_Default_Ignorable has the blank letters; a variation selector changes the one before it.
+	return unicode.IsControl(r) || unicode.Is(unicode.Cf, r) || isOtherSpace(r) ||
+		unicode.Is(unicode.Variation_Selector, r) || unicode.Is(unicode.Other_Default_Ignorable_Code_Point, r)
 }
+
+// isOtherSpace is a space that isn't the ordinary one, such as one that doesn't break: it reads as a gap
+// between two words where a program sees one.
+func isOtherSpace(r rune) bool { return r != ' ' && unicode.Is(unicode.Zs, r) }
 
 func hasHidden(s string) bool {
 	return strings.ContainsFunc(strings.ReplaceAll(s, "\r\n", "\n"), isHidden)
 }
 
-// cleanBlock drops control and invisible characters and keeps the lines.
+// cleanBlock drops control and invisible characters and keeps the lines. An unusual space becomes the
+// ordinary one, so that the words on each side of it stay apart.
 func cleanBlock(s string) string {
 	s = strings.ReplaceAll(s, "\r\n", "\n")
 	return strings.TrimSpace(strings.Map(func(r rune) rune {
-		if isHidden(r) {
+		switch {
+		case isOtherSpace(r):
+			return ' '
+		case isHidden(r):
 			return -1
 		}
 		return r
@@ -207,6 +219,20 @@ func showHidden(s string) string {
 		}
 	}
 	return strings.TrimSpace(b.String())
+}
+
+// showPath is a file's name on one line with nothing folded away: a line break or two spaces together are
+// part of which file it is.
+func showPath(path string) string {
+	var b strings.Builder
+	for _, r := range path {
+		if isHidden(r) || r == '\n' || r == '\t' {
+			fmt.Fprintf(&b, "<U+%04X>", r)
+		} else {
+			b.WriteRune(r)
+		}
+	}
+	return b.String()
 }
 
 func cleanLine(s string, limit int) string {

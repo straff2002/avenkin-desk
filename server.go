@@ -18,6 +18,9 @@ import (
 // Base64 makes the picture a third larger; the rest is room for the note.
 const maxBodyBytes = maxPictureBytes*4/3 + 8<<10
 
+// How soon a removed phone's questions end.
+const removedEach = 2 * time.Second
+
 type receiver struct {
 	store    *Store
 	name     string
@@ -76,8 +79,25 @@ func (r *receiver) guard(next http.Handler) http.Handler {
 			return
 		}
 		r.store.heardPhone(id, req.Header.Get(ownerHeader))
-		next.ServeHTTP(w, req)
+		next.ServeHTTP(w, req.WithContext(context.WithValue(req.Context(), askingPhone{}, id)))
 	})
+}
+
+type askingPhone struct{}
+
+// phoneOf is the paired phone a request came from. Empty in a test that calls an address directly.
+func phoneOf(req *http.Request) string {
+	id, _ := req.Context().Value(askingPhone{}).(string)
+	return id
+}
+
+// dropRemoved ends what a phone left here once it is no longer paired: its questions stop, and its pictures
+// are no longer shown to an agent (Store.List).
+func (r *receiver) dropRemoved() {
+	if r.hub != nil {
+		r.hub.endRemoved(r.store.isPaired)
+	}
+	r.store.Prune()
 }
 
 func (r *receiver) hello(w http.ResponseWriter, _ *http.Request) {
@@ -93,7 +113,7 @@ func (r *receiver) picture(w http.ResponseWriter, req *http.Request) {
 	if !read(w, req, maxBodyBytes, &body) {
 		return
 	}
-	p, fresh, err := r.store.Add(body.ID, body.Note, body.JPEG)
+	p, fresh, err := r.store.AddFrom(phoneOf(req), body.ID, body.Note, body.JPEG)
 	switch {
 	case errors.Is(err, errBadID), errors.Is(err, errBadPicture):
 		refuse(w, http.StatusBadRequest, "bad_picture")
@@ -189,6 +209,10 @@ func (r *receiver) serve(ctx context.Context, cert tls.Certificate, port int,
 	}
 	tick := time.NewTicker(10 * time.Second)
 	defer tick.Stop()
+	// A phone is removed by a file going, from the menu or from another copy of this program at a prompt, so
+	// it is looked for.
+	removed := time.NewTicker(removedEach)
+	defer removed.Stop()
 	for {
 		select {
 		case <-ctx.Done():
@@ -198,6 +222,8 @@ func (r *receiver) serve(ctx context.Context, cert tls.Certificate, port int,
 		case <-tick.C:
 			_ = refresh()
 			r.store.Prune()
+		case <-removed.C:
+			r.dropRemoved()
 		}
 	}
 }

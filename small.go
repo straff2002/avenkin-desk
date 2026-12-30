@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"errors"
 	"image"
 	"image/color"
 	"image/jpeg"
@@ -12,9 +13,19 @@ import (
 const (
 	smallSide  = 1568
 	smallBytes = 700_000
+	// Go keeps all of a progressive JPEG's numbers in memory while it reads it, about twelve bytes a dot. One
+	// as large as the store accepts would take most of a gigabyte. A camera's own pictures aren't progressive.
+	maxProgressivePixels = 16_000_000
 )
 
+var errTooLargeToShrink = errors.New("the picture is too large to make smaller")
+
 func smallCopy(data []byte) ([]byte, error) {
+	if c, err := jpeg.DecodeConfig(bytes.NewReader(data)); err != nil {
+		return nil, err
+	} else if isProgressive(data) && c.Width*c.Height > maxProgressivePixels {
+		return nil, errTooLargeToShrink
+	}
 	m, err := jpeg.Decode(bytes.NewReader(data))
 	if err != nil {
 		return nil, err
@@ -24,6 +35,29 @@ func smallCopy(data []byte) ([]byte, error) {
 			return data, err
 		}
 	}
+}
+
+// isProgressive reads a JPEG's parts up to the one that says how it is stored.
+func isProgressive(data []byte) bool {
+	for i := 2; i+4 <= len(data); {
+		if data[i] != 0xFF {
+			return false
+		}
+		switch part := data[i+1]; {
+		case part == 0xFF: // padding
+			i++
+			continue
+		case part == 0xC2:
+			return true
+		case part == 0xC0, part == 0xC1, part == 0xDA:
+			return false
+		case part == 0x01, part >= 0xD0 && part <= 0xD9: // these have no length
+			i += 2
+			continue
+		}
+		i += 2 + (int(data[i+2])<<8 | int(data[i+3]))
+	}
+	return false
 }
 
 func encode(m image.Image) ([]byte, error) {

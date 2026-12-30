@@ -34,6 +34,8 @@ const (
 	pastEnd       = 64 << 10
 	pastOffered   = 5
 	maxTitleRunes = 80
+	// How far into a file its first line that says where it was opened from is looked for.
+	pastOpenedWithin = 8 << 20
 )
 
 var (
@@ -120,34 +122,59 @@ func (p *pastConversations) all(now time.Time) []conversation {
 	return slices.DeleteFunc(found, func(c conversation) bool { return spokenKey(c.title) == "" })
 }
 
-// readTitle is empty for one that a script or another program began.
+// readTitle is empty for one that a script or another program began. What began it is what its first lines
+// say: a person may have carried it on since, and the end of the file would then say otherwise.
 func readTitle(path string) (string, bool) {
 	start, end := bothEnds(path)
-	var title, made, prompt string
-	first := true
-	for _, part := range [][]byte{start, end} {
+	var title, made, prompt, opened string
+	for i, part := range [][]byte{start, end} {
 		for _, line := range bytes.Split(part, []byte("\n")) {
-			opened := first && bytes.Contains(line, []byte(`"entrypoint"`))
-			if !opened && !bytes.Contains(line, []byte(`Title"`)) && !bytes.Contains(line, []byte(`"lastPrompt"`)) {
+			entry := i == 0 && opened == "" && bytes.Contains(line, []byte(`"entrypoint"`))
+			if !entry && !bytes.Contains(line, []byte(`Title"`)) && !bytes.Contains(line, []byte(`"lastPrompt"`)) {
 				continue
 			}
 			var l pastLine
 			if json.Unmarshal(line, &l) != nil {
 				continue
 			}
-			if l.OpenedFrom != "" && first {
-				first = false
-				if strings.HasPrefix(l.OpenedFrom, "sdk") {
-					return "", false
-				}
+			if entry {
+				opened = l.OpenedFrom
 			}
 			title, made, prompt = orKeep(l.Title, title), orKeep(l.MadeTitle, made), orKeep(l.Prompt, prompt)
 		}
+	}
+	if opened == "" && end != nil {
+		opened = openedFrom(path) // its first lines are longer than what was read
+	}
+	if strings.HasPrefix(opened, "sdk") {
+		return "", false
 	}
 	if title = orKeep(title, made); title != "" {
 		return cleanLine(title, maxTitleRunes), true
 	}
 	return cleanLine(prompt, maxTitleRunes), false
+}
+
+// openedFrom is what the first line that says so gives as where the conversation was opened from, reading on
+// from the start for as long as it takes, within reason. Empty when none says.
+func openedFrom(path string) string {
+	f, err := os.Open(path)
+	if err != nil {
+		return ""
+	}
+	defer f.Close()
+	for lines := bufio.NewReaderSize(io.LimitReader(f, pastOpenedWithin), 256<<10); ; {
+		line, err := lines.ReadBytes('\n')
+		if bytes.Contains(line, []byte(`"entrypoint"`)) {
+			var l pastLine
+			if json.Unmarshal(line, &l) == nil && l.OpenedFrom != "" {
+				return l.OpenedFrom
+			}
+		}
+		if err != nil {
+			return ""
+		}
+	}
 }
 
 func orKeep(newer, kept string) string {
@@ -273,8 +300,14 @@ func (p *pastConversations) isOpen(program, id string) (process int, open bool, 
 		ID      string `json:"sessionId"`
 		Process int    `json:"pid"`
 	}
-	if err != nil || json.Unmarshal(said, &all) != nil {
+	// A list that can't be read as one says nothing about what is open, so it isn't taken for "nothing is".
+	if err != nil || json.Unmarshal(said, &all) != nil || all == nil {
 		return 0, false, errOldClaude
+	}
+	for _, s := range all {
+		if s.ID == "" {
+			return 0, false, errOldClaude
+		}
 	}
 	for _, s := range all {
 		if s.ID == id {

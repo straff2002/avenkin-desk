@@ -36,6 +36,8 @@ var (
 	errSettled      = errors.New("settled")
 	errGone         = errors.New("session_closed")
 	errBadQuestion  = errors.New("bad_question")
+	// The phone wasn't shown all of what it would allow. It may still say no.
+	errNeedsComputer = errors.New("needs_computer")
 )
 
 const (
@@ -86,7 +88,9 @@ type question struct {
 	// answered holds the replies already applied, so a retry of one changes nothing.
 	answered map[string]bool
 	text     string // the question, for a phone that was restarted meanwhile
-	asked    time.Time
+	// phone is the paired phone that asked, or empty when that isn't known. Its question ends when it is removed.
+	phone string
+	asked time.Time
 	// checks is nil unless the person asked to hear how it goes (checkin.go).
 	checks *checkIns
 	// told is that the phone has this ending. Avenkin says so once it has said or shown it (notify.go); an
@@ -151,12 +155,13 @@ func (h *hub) join(agent, title, folder string, send func(toSession) bool) (*ses
 	if title = cleanLine(title, maxNameRunes); spokenKey(title) != "" {
 		base = title
 	}
+	// Taken by how it sounds, which is how the person picks one: "My App" and "my-app" are one name.
 	taken := map[string]bool{}
 	for _, s := range h.sessions {
-		taken[s.name] = true
+		taken[spokenKey(s.name)] = true
 	}
 	name := base
-	for n := 2; taken[name]; n++ {
+	for n := 2; taken[spokenKey(name)]; n++ {
 		name = fmt.Sprintf("%s %d", base, n)
 	}
 	if !slices.Contains(knownAgents, agent) {
@@ -223,23 +228,28 @@ func (h *hub) names() []string {
 func (h *hub) openAs(spoken string) string {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	key, name := spokenKey(strings.Join(nameWords(spoken), "")), ""
+	key := spokenKey(strings.Join(nameWords(spoken), ""))
 	if key == "" {
 		return ""
 	}
+	var exact, close []string
 	for _, s := range h.sessions {
 		switch own := spokenKey(s.name); {
 		case s.behind != nil: // the same past conversation, still at work
 		case own == key || own == spokenKey(spoken):
-			return s.name
-		case len([]rune(key)) > 2 && strings.Contains(own, key):
-			if name != "" {
-				return ""
-			}
-			name = s.name
+			exact = append(exact, s.name)
+		case len([]rune(key)) >= minCloseRunes && strings.Contains(own, key):
+			close = append(close, s.name)
 		}
 	}
-	return name
+	// Never a guess between two.
+	switch {
+	case len(exact) == 1:
+		return exact[0]
+	case len(exact) == 0 && len(close) == 1:
+		return close[0]
+	}
+	return ""
 }
 
 func (h *hub) setBeside(s *session, process int) {
@@ -277,6 +287,24 @@ func (h *hub) namesLocked() []string {
 
 // ask puts a question to a session. requestID makes a repeat of the same request the same question.
 func (h *hub) ask(requestID, text, project, picture string, checkInMinutes int) (view, error) {
+	return h.askOne(requestID, text, picture, checkInMinutes, func() (*session, error) { return h.pick(project) })
+}
+
+// askSession puts a question to that very session: the one just made for a past conversation, which no name
+// reaches.
+func (h *hub) askSession(s *session, requestID, text, picture string, checkInMinutes int) (view, error) {
+	return h.askOne(requestID, text, picture, checkInMinutes, func() (*session, error) { return h.still(s) })
+}
+
+// still is the session if it is open. The caller holds the lock.
+func (h *hub) still(s *session) (*session, error) {
+	if h.sessions[s.id] != s {
+		return nil, errGone
+	}
+	return s, nil
+}
+
+func (h *hub) askOne(requestID, text, picture string, checkInMinutes int, choose func() (*session, error)) (view, error) {
 	text = cleanBlock(text)
 	if text == "" || len([]rune(text)) > maxPromptRunes {
 		return view{}, errBadQuestion
@@ -291,7 +319,7 @@ func (h *hub) ask(requestID, text, project, picture string, checkInMinutes int) 
 	if q := h.asked(requestID); q != nil {
 		return q.view(), nil
 	}
-	s, err := h.pick(project)
+	s, err := choose()
 	if err != nil {
 		return view{}, err
 	}
@@ -308,19 +336,48 @@ func (h *hub) ask(requestID, text, project, picture string, checkInMinutes int) 
 	return q.view(), nil
 }
 
-// canAsk is whether ask would find a free session just now.
-func (h *hub) canAsk(requestID, project string) error {
+// canAsk is whether ask would find a free session just now: the one given, or else the one named.
+func (h *hub) canAsk(requestID, project string, only *session) error {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	h.tidy()
 	if h.asked(requestID) != nil {
 		return nil
 	}
-	s, err := h.pick(project)
+	var s *session
+	var err error
+	if only != nil {
+		s, err = h.still(only)
+	} else {
+		s, err = h.pick(project)
+	}
 	if err == nil && s.run != nil {
 		return errBusy
 	}
 	return err
+}
+
+// owned notes which phone asked a question, so that removing the phone ends it.
+func (h *hub) owned(run, phone string) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if q := h.runs[run]; q != nil && q.phone == "" {
+		q.phone = phone
+	}
+}
+
+// endRemoved ends the open questions of phones that are no longer paired: whoever was shut out has nothing
+// left at work here, and nothing of theirs is still waiting to be allowed.
+func (h *hub) endRemoved(paired func(phone string) bool) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	for _, s := range h.sessions {
+		if q := s.run; q != nil && q.phone != "" && !paired(q.phone) {
+			if h.stop(s, q) {
+				h.hadAnswer(q)
+			}
+		}
+	}
 }
 
 func (h *hub) asked(requestID string) *question {
@@ -335,14 +392,17 @@ func (h *hub) asked(requestID string) *question {
 	return nil
 }
 
-// pick is the session the person named, or the only one there is. It never guesses between two.
+// A name shorter than this is matched whole or not at all: "a" is in nearly every other name.
+const minCloseRunes = 3
+
+// pick is the session the person named, or the only one there is. It never guesses between two. A past
+// conversation at work has its one question, and isn't among those a new one could be for.
 func (h *hub) pick(project string) (*session, error) {
 	if len(h.sessions) == 0 {
 		return nil, errNoSession
 	}
 	wanted := spokenKey(project)
 	if wanted == "" {
-		// A past conversation at work has its one question. It isn't among those a new one could be for.
 		var only *session
 		for _, s := range h.sessions {
 			if s.behind != nil {
@@ -358,18 +418,33 @@ func (h *hub) pick(project string) (*session, error) {
 		}
 		return only, nil
 	}
-	var close []*session
+	var exact, close []*session
 	for _, s := range h.sessions {
-		key := spokenKey(s.name)
-		if key == wanted {
-			return s, nil
+		if s.behind != nil {
+			continue
 		}
-		if strings.Contains(key, wanted) || strings.Contains(wanted, key) {
+		key := spokenKey(s.name)
+		short := min(len([]rune(key)), len([]rune(wanted)))
+		switch {
+		case key == wanted:
+			exact = append(exact, s)
+		case short >= minCloseRunes && (strings.Contains(key, wanted) || strings.Contains(wanted, key)):
 			close = append(close, s)
 		}
 	}
-	if len(close) == 1 {
+	switch {
+	case len(exact) == 1:
+		return exact[0], nil
+	case len(exact) == 0 && len(close) == 1:
 		return close[0], nil
+	case len(exact) == 0 && len(close) == 0:
+		// Every open session may be a past conversation at work.
+		for _, s := range h.sessions {
+			if s.behind == nil {
+				return nil, errWhichSession
+			}
+		}
+		return nil, errNoSession
 	}
 	return nil, errWhichSession
 }
@@ -461,6 +536,10 @@ func (h *hub) decide(run, request, replyID string, allow bool) error {
 	if len(q.prompts) == 0 || q.prompts[0].request != request {
 		return errSettled
 	}
+	// Nobody allows what they weren't shown all of. A no needs nothing more than was shown.
+	if allow && q.prompts[0].asked.Cut {
+		return errNeedsComputer
+	}
 	s := h.sessionOf(q)
 	if s == nil || !s.send(toSession{Type: "verdict", Request: request, Allow: allow}) {
 		return errGone
@@ -499,15 +578,24 @@ func (h *hub) cancel(run string) error {
 	if s == nil {
 		return errGone
 	}
+	if !h.stop(s, q) {
+		return errGone
+	}
+	h.hadAnswer(q)
+	return nil
+}
+
+// stop denies whatever waits and tells the agent to stop. False means the session is gone, and the question
+// is left to end with it. The caller holds the lock.
+func (h *hub) stop(s *session, q *question) bool {
 	for _, p := range q.prompts {
 		s.send(toSession{Type: "verdict", Request: p.request})
 	}
 	if !s.send(toSession{Type: "cancelled", Run: q.id}) {
-		return errGone
+		return false
 	}
 	h.end(s, "cancelled", "", "")
-	h.hadAnswer(q)
-	return nil
+	return true
 }
 
 func (h *hub) sessionOf(q *question) *session {

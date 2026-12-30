@@ -23,12 +23,16 @@ type agent struct {
 var errNotFound = errors.New("not found")
 
 func claudeCode(home string) agent {
-	own := filepath.Join(home, ".local", "bin", "claude")
-	if runtime.GOOS == "windows" {
-		own += ".exe"
+	var places []string
+	if filepath.IsAbs(home) { // unknown, it would name a folder under wherever this happens to run
+		own := filepath.Join(home, ".local", "bin", "claude")
+		if runtime.GOOS == "windows" {
+			own += ".exe"
+		}
+		places = []string{own}
 	}
 	return agent{name: "Claude Code", program: "claude",
-		places: append([]string{own}, sharedPlaces(runtime.GOOS, "claude")...),
+		places: append(places, sharedPlaces(runtime.GOOS, "claude")...),
 		forget: []string{"mcp", "remove", "--scope", "user", "avenkin-desk"}, // it refuses to add one twice
 		add:    []string{"mcp", "add", "--scope", "user", "avenkin-desk", "--"},
 		then:   "Start a new Claude Code session, send a picture from Avenkin, and ask about the picture from your glasses."}
@@ -63,6 +67,9 @@ func (a agent) find() (string, error) {
 		return path, nil
 	}
 	for _, path := range a.places {
+		if !filepath.IsAbs(path) {
+			continue
+		}
 		if info, err := os.Stat(path); err == nil && !info.IsDir() {
 			return path, nil
 		}
